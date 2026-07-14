@@ -52,7 +52,7 @@ Complete the Router-owned global Agent Supervisor so every full Agent, auxiliary
 ## Sequential task state
 
 - [x] **T107 — Service ownership and operations:** service V2 owns one Supervisor; binds caller/session/connection cancellation; implements stop-admission, bounded drain, reload, and shutdown; emits redacted lifecycle/audit; and exposes jobs/job/tree/audit/janitor/Doctor commands, typed inspection, and lightweight active/queued/degraded status.
-- [ ] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
+- [x] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
 - [ ] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
 - [ ] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
 - [ ] **T111 — Hermes migration:** establish provenance and move background review to Router jobs with controlled ownership transfer.
@@ -117,6 +117,19 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 - Post-gate residue inspection found no `node.exe` running `agent-worker.mjs` and no Router attempt, quarantine, service-E2E, or Worker temp root. The full suite also verifies zero pending Supervisor timer and discovery-listener disposal.
 - No paid Doctor probe, merge, publication, push, or `main` mutation was performed.
 
+## T108 completion evidence — 2026-07-14
+
+- Added strict `PiAgentRouterComplianceV1` schemas and public compliance APIs for the four classifications, exact source bindings, per-file SHA-256 evidence, scanner findings, time-bounded reviewer/tool evidence, and file-specific provider-native exemptions.
+- Active inventory now uses Pi's own `SettingsManager` and `DefaultPackageManager` to honor user/project package precedence, project trust, package extension filters, top-level/auto extensions, and directory entry-point fallback without installing or mutating missing sources.
+- Each admitted source is bound to configured source and scope, resolved path, package version, Git/content revision, active extension entries and filters, relevant transitive source/package metadata hashes, scanner rule version, and the relevant settings hash. Global source file/byte limits fail closed.
+- Added comment-aware ESM/CommonJS/dynamic source rules for direct Pi AgentSession, Agent-core, and `complete`/`completeSimple`/`streamSimple` dispatch. Direct managed dispatch is allowed only for the actual Router source; clients and provider exemptions cannot waive it.
+- Unknown, removed, hash/version/revision/filter-drifted, expired, malformed, duplicate, and overbroad evidence blocks admission. A managed activation callback is never invoked after a failed gate.
+- Service V2 now verifies compliance before constructing its Supervisor domain. Failure exposes `compliance-degraded` configuration and Supervisor state, blocks all managed work before Worker admission, keeps discovery/inspection/Doctor available, and reports exact last-compliant-settings restoration and re-audit guidance in API errors and the TUI.
+- Deterministic fixtures cover safe package admission, Router-client and Router-internal classifications, package and directory extension resolution, transitive hashes, source limits, source/filter drift, unknown packages, direct Agent/completion calls, exact/disallowed/overbroad provider exemptions, expiration, managed activation refusal, service fail-closed behavior, and degraded TUI remediation.
+- Exact `npm run check` under Node `v24.14.1` completed TypeScript and 22 test files / 138 tests successfully. Native Biome still emits the known protected-source UTF-8 internal errors, so all 92 tracked/untracked Biome-managed TypeScript/JSON files were independently passed from Node through `check --write --stdin-file-path`; 92/92 exited cleanly with byte-identical output and no stderr.
+- Changed-source LSP diagnostics are clean. `npm audit --audit-level=high` reports 0 vulnerabilities, `git diff --check` is clean, Node confirms every changed file is valid UTF-8, and the full run left no Router Worker process or Router attempt/quarantine/test temp root.
+- T108 does not claim that the real active package set is already audited or activated; that controlled backup, attestation, and cutover remains T113. No human acceptance, paid probe, merge, publication, push, remote mutation, or `main` mutation is claimed.
+
 ## Known observations
 
 - A pre-fix Vitest 5-second parent timeout created separately identified sandbox-owned diagnostic residue before the final T106 run. Windows denied this session permission to terminate it. It is not evidence from the successful run and must not be targeted without exact ownership proof.
@@ -125,4 +138,4 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 
 ## Next exact action
 
-T107 implementation and evidence are committed locally at `5a02489921b7f2b1764f51ba48c748fd5f9f9ac3`. Stop here. T108 remains pending and unstarted; do not begin compliance admission without a new explicit developer decision.
+T108 implementation and evidence are complete locally. Stop here. T109 remains pending and must not begin without a new explicit developer decision.

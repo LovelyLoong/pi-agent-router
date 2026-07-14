@@ -11,6 +11,7 @@ import {
 } from "../src/service/index.js";
 import { AttemptCleanupManager } from "../src/worker/cleanup.js";
 import type { AgentWorkerAttemptRequest, AgentWorkerAttemptResult } from "../src/worker/index.js";
+import { compliantAdmission, degradedAdmission } from "./helpers/compliance-fixtures.js";
 import { jobDescriptor } from "./helpers/supervisor-fixtures.js";
 
 class TestEventBus implements AgentRouterServiceEventBus {
@@ -101,6 +102,7 @@ function hostOptions(
       diagnostics: [],
     }),
     configAgentDir: "C:/agent",
+    verifyCompliance: async () => compliantAdmission(),
     workerClient: { runAttempt },
     createAttemptRoot: async (_jobId: string, attemptId: string) => `C:/private/${attemptId}`,
     selectTarget: async () => ({
@@ -568,6 +570,51 @@ describe("Agent Router service V2 lifecycle domain", () => {
     await expect(host.service.doctor()).resolves.toMatchObject({ ok: true });
     const audit = await host.service.inspectAudit({ jobId: "job:cleanup" });
     expect(JSON.stringify(audit)).not.toContain("C:/private");
+    await host.dispose();
+  });
+
+  it("fails service work closed and reports exact startup compliance remediation", async () => {
+    const events = new TestEventBus();
+    const statuses: unknown[] = [];
+    events.on(AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2, (value) => statuses.push(value));
+    const runAttempt = vi.fn(async (input: AgentWorkerAttemptRequest) => workerResult(input));
+    const host = registerAgentRouterServiceV2(events, {
+      ...hostOptions(runAttempt),
+      verifyCompliance: async () => degradedAdmission(),
+    });
+
+    await expect(host.service.inspectConfiguration()).resolves.toMatchObject({
+      state: "compliance-degraded",
+      compliance: {
+        state: "degraded",
+        activeSourceCount: 2,
+        diagnostics: [{ code: "compliance_source_unknown" }],
+        remediation: expect.stringContaining("last-compliant.bak"),
+      },
+    });
+    await expect(host.service.inspectSupervisor()).resolves.toMatchObject({
+      state: "degraded",
+      queuedJobs: 0,
+      degradedReasons: expect.arrayContaining([
+        expect.stringContaining("compliance_source_unknown"),
+        expect.stringContaining("remediation"),
+      ]),
+    });
+    const controller = new AbortController();
+    await expect(
+      host.service.runJob(request("job:blocked", "plugin:blocked", controller.signal)),
+    ).rejects.toThrow("blocked by compliance admission");
+    await expect(host.service.doctor()).resolves.toMatchObject({
+      ok: false,
+      findings: expect.arrayContaining([
+        expect.objectContaining({ code: "compliance_source_unknown", severity: "error" }),
+        expect.objectContaining({ code: "compliance_remediation", severity: "info" }),
+      ]),
+    });
+    expect(runAttempt).not.toHaveBeenCalled();
+    expect(statuses).toEqual(
+      expect.arrayContaining([expect.objectContaining({ state: "degraded", queuedJobs: 0 })]),
+    );
     await host.dispose();
   });
 });

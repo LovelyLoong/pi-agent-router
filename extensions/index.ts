@@ -4,6 +4,7 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { verifyActivePackageCompliance } from "../src/compliance/index.js";
 import {
   getAgentRouterConfigPath,
   migrateRouterConfigFileToV2,
@@ -24,6 +25,7 @@ import {
 import {
   AGENT_ROUTER_JOB_AUDIT_TOPIC_V2,
   AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2,
+  type AgentRouterComplianceVerificationRequest,
   type AgentRouterJobAuditRecordV2,
   type AgentRouterJobInspectionV2,
   type AgentRouterJobTreeNodeV2,
@@ -213,9 +215,23 @@ async function runServiceCommand(pi: ExtensionAPI, ctx: ExtensionCommandContext)
       ...(configuration.state === "migration-required"
         ? [`action: ${configuration.migrationCommand}`]
         : []),
+      ...(configuration.compliance
+        ? [
+            `compliance: ${configuration.compliance.state} (${configuration.compliance.activeSourceCount} active sources)`,
+            `attestation: ${configuration.compliance.attestationPath}`,
+          ]
+        : []),
+      ...(configuration.state === "compliance-degraded" && configuration.compliance
+        ? [`action: ${configuration.compliance.remediation}`]
+        : []),
     ].join("\n"),
   );
-  ctx.ui.notify("Agent Router V2 service discovery passed.", "info");
+  ctx.ui.notify(
+    configuration.state === "compliance-degraded"
+      ? "Agent Router service discovery passed, but compliance blocks managed work."
+      : "Agent Router V2 service discovery passed.",
+    configuration.state === "compliance-degraded" ? "warning" : "info",
+  );
 }
 
 async function runActiveDoctorCommand(
@@ -355,6 +371,11 @@ async function handleAgentRouterCommand(
       await runActiveDoctorCommand(pi, ctx);
       return;
     }
+    if (verb === "status" || verb === "doctor") {
+      const service = await discoverAgentRouterServiceV2(pi.events);
+      await runConfiguredSupervisorCommand(pi, ctx, service, verb, operand);
+      return;
+    }
     const service = await requireConfiguredAgentRouterServiceV2(pi.events);
     if (!(await runConfiguredSupervisorCommand(pi, ctx, service, verb, operand))) {
       ctx.ui.notify(AGENT_ROUTER_COMMAND_USAGE, "warning");
@@ -449,10 +470,44 @@ function registerAgentRouterCommand(pi: ExtensionAPI): void {
   });
 }
 
+function createComplianceContextGate(): {
+  activate(ctx: ExtensionContext): void;
+  close(): void;
+  verify(
+    request: AgentRouterComplianceVerificationRequest,
+  ): ReturnType<typeof verifyActivePackageCompliance>;
+} {
+  type Context = { cwd: string; projectTrusted: boolean };
+  let provideContext: ((context: Context) => void) | undefined;
+  const context = new Promise<Context>((resolve) => {
+    provideContext = resolve;
+  });
+  const provide = (value: Context) => {
+    provideContext?.(value);
+    provideContext = undefined;
+  };
+  return {
+    activate: (ctx) => provide({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() }),
+    close: () => provide({ cwd: process.cwd(), projectTrusted: false }),
+    verify: async (request) => {
+      const active = await context;
+      return verifyActivePackageCompliance({
+        config: request.config,
+        agentDir: request.agentDir,
+        cwd: active.cwd,
+        projectTrusted: active.projectTrusted,
+      });
+    },
+  };
+}
+
 export default function agentRouterExtension(pi: ExtensionAPI): void {
   const routeTasks = new Map<string, Extract<RouteEvent, { type: "route.requested" }>["task"]>();
+  const compliance = createComplianceContextGate();
   const serviceHost = registerAgentRouterService(pi.events);
-  const serviceHostV2 = registerAgentRouterServiceV2(pi.events);
+  const serviceHostV2 = registerAgentRouterServiceV2(pi.events, {
+    verifyCompliance: compliance.verify,
+  });
   let currentContext: ExtensionContext | undefined;
 
   registerAgentRouterRenderers(pi);
@@ -460,6 +515,7 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (_event, ctx) => {
     currentContext = ctx;
+    compliance.activate(ctx);
     try {
       setSupervisorIndicator(ctx, await serviceHostV2.service.inspectSupervisor());
     } catch {
@@ -468,6 +524,7 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", async () => {
+    compliance.close();
     await serviceHostV2.dispose("session-shutdown");
     routeTasks.clear();
     for (const unsubscribe of unsubscribers) unsubscribe();

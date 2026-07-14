@@ -108,11 +108,30 @@ function v2Service(state: AgentRouterConfigurationStateV2 = "configured"): Agent
             ? []
             : [
                 {
-                  code: "config_migration_required",
+                  code:
+                    state === "compliance-degraded"
+                      ? "compliance_source_unknown"
+                      : "config_migration_required",
                   severity: "error" as const,
-                  message: "V1 configuration requires explicit migration.",
+                  message:
+                    state === "compliance-degraded"
+                      ? "An active source is absent from the attestation."
+                      : "V1 configuration requires explicit migration.",
                 },
               ],
+        ...(state === "compliance-degraded"
+          ? {
+              compliance: {
+                state: "degraded" as const,
+                checkedAt: "2026-07-14T12:00:00.000Z",
+                attestationPath: "C:/agent/agent-router-admission.json",
+                activeSourceCount: 1,
+                diagnostics: [],
+                remediation:
+                  "Restore the last compliant settings backup, regenerate the attestation, and reload Pi.",
+              },
+            }
+          : {}),
       };
     },
     async inspectSupervisor() {
@@ -282,6 +301,18 @@ describe("mandatory Agent Router service", () => {
     ).rejects.toMatchObject({
       code: "service-config-invalid",
       message: expect.stringContaining("/agent-router migrate-v2"),
+    });
+
+    const complianceEvents = new TestEventBus();
+    complianceEvents.on(AGENT_ROUTER_DISCOVERY_TOPIC_V2, (value) => {
+      const request = value as { respond(value: unknown): void };
+      request.respond(v2Service("compliance-degraded"));
+    });
+    await expect(
+      requireConfiguredAgentRouterServiceV2(complianceEvents, discoveryOptions),
+    ).rejects.toMatchObject({
+      code: "service-config-invalid",
+      message: expect.stringContaining("last compliant settings backup"),
     });
   });
 

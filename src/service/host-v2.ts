@@ -4,11 +4,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import {
+  type ComplianceAdmissionResult,
+  getComplianceAttestationPath,
+  verifyActivePackageCompliance,
+} from "../compliance/index.js";
+import {
+  type AgentRouterConfigV2,
   getAgentRouterConfigPath,
   type LoadedRouterConfigV2,
   loadRouterConfigV2,
-} from "../config/loader.js";
-import type { AgentRouterConfigV2 } from "../config/schema.js";
+} from "../config/index.js";
 import type {
   AgentJobCapability,
   AgentJobDescriptorV2,
@@ -19,17 +24,15 @@ import type {
 import { THINKING_LEVELS, type ThinkingLevel } from "../contracts/task.js";
 import { ROUTER_SYSTEM_PROMPT, routerTask } from "../execution/pi-judge.js";
 import {
+  buildRouterJudgeInput,
   type CandidateSnapshot,
   filterCandidates,
-  type RoutableCandidate,
-} from "../routing/filter.js";
-import {
-  buildRouterJudgeInput,
   type JudgeRanking,
   JudgeRankingSchema,
   parseJudgeRanking,
+  type RoutableCandidate,
   type RouterJudgeInput,
-} from "../routing/judge.js";
+} from "../routing/index.js";
 import {
   type AgentJobAdmission,
   AgentJobSupervisorCore,
@@ -37,12 +40,12 @@ import {
   type SupervisorCancellationRequest,
   type SupervisorMutationResult,
 } from "../supervisor/index.js";
-import { AttemptCleanupManager } from "../worker/cleanup.js";
 import {
   type AgentWorkerAttemptRequest,
   type AgentWorkerAttemptResult,
   AgentWorkerClient,
   type AgentWorkerLifecycleEvent,
+  AttemptCleanupManager,
 } from "../worker/index.js";
 import {
   AGENT_ROUTER_DISCOVERY_TOPIC_V2,
@@ -82,12 +85,24 @@ interface WorkerClientLike {
   runAttempt(request: AgentWorkerAttemptRequest): Promise<AgentWorkerAttemptResult>;
 }
 
+export interface AgentRouterComplianceVerificationRequest {
+  config: AgentRouterConfigV2;
+  configPath: string;
+  agentDir: string;
+  cwd: string;
+}
+
 export interface RegisterAgentRouterServiceV2Options {
   configPath?: string | undefined;
   configAgentDir?: string | undefined;
+  complianceCwd?: string | undefined;
+  complianceProjectTrusted?: boolean | undefined;
   packageVersion?: string | undefined;
   instanceId?: string | undefined;
   loadConfiguration?: (() => Promise<LoadedRouterConfigV2>) | undefined;
+  verifyCompliance?:
+    | ((request: AgentRouterComplianceVerificationRequest) => Promise<ComplianceAdmissionResult>)
+    | undefined;
   workerClient?: WorkerClientLike | undefined;
   cleanupManager?: AttemptCleanupManager | undefined;
   createAttemptRoot?: ((jobId: string, attemptId: string) => Promise<string>) | undefined;
@@ -126,7 +141,9 @@ interface ManagedJob {
 
 function configurationState(
   loaded: LoadedRouterConfigV2,
+  compliance?: ComplianceAdmissionResult,
 ): AgentRouterConfigurationStatusV2["state"] {
+  if (loaded.ok && compliance && !compliance.ok) return "compliance-degraded";
   if (loaded.ok) return "configured";
   if (loaded.diagnostics.some((item) => item.code === "config_migration_required")) {
     return "migration-required";
@@ -135,16 +152,32 @@ function configurationState(
   return "invalid";
 }
 
-function configurationStatus(loaded: LoadedRouterConfigV2): AgentRouterConfigurationStatusV2 {
+function configurationStatus(
+  loaded: LoadedRouterConfigV2,
+  compliance?: ComplianceAdmissionResult,
+): AgentRouterConfigurationStatusV2 {
   return {
-    state: configurationState(loaded),
+    state: configurationState(loaded, compliance),
     path: loaded.path,
     admissionAuthority: "explicit-config-only",
     setupCommand: "/agent-router setup",
     doctorCommand: "/agent-router doctor",
     migrationCommand: "/agent-router migrate-v2",
-    diagnostics: [...loaded.diagnostics],
+    diagnostics: [...loaded.diagnostics, ...(compliance?.diagnostics ?? [])],
     ...(loaded.configHash ? { configHash: loaded.configHash } : {}),
+    ...(compliance
+      ? {
+          compliance: {
+            state: compliance.state,
+            checkedAt: compliance.checkedAt,
+            attestationPath: compliance.attestationPath,
+            activeSourceCount: compliance.activeSourceCount,
+            ...(compliance.settingsHash ? { settingsHash: compliance.settingsHash } : {}),
+            diagnostics: [...compliance.diagnostics],
+            remediation: compliance.remediation,
+          },
+        }
+      : {}),
     ...(loaded.config
       ? {
           configVersion: 2 as const,
@@ -152,6 +185,50 @@ function configurationStatus(loaded: LoadedRouterConfigV2): AgentRouterConfigura
           routerTargetCount: loaded.config.router.targets.length,
         }
       : {}),
+  };
+}
+
+function complianceDegradedStatus(
+  compliance: ComplianceAdmissionResult,
+): AgentRouterSupervisorStatusV2 {
+  return {
+    state: "degraded",
+    queuedJobs: 0,
+    activeFullAgentJobs: 0,
+    activeCompletionJobs: 0,
+    activeControlPlaneJobs: 0,
+    activeOwners: 0,
+    quarantinedCleanupItems: 0,
+    degradedReasons: [
+      ...compliance.diagnostics.map((item) => `${item.code}: ${item.message}`),
+      `remediation: ${compliance.remediation}`,
+    ],
+  };
+}
+
+function complianceFailure(
+  config: AgentRouterConfigV2,
+  agentDir: string,
+  cwd: string,
+  error: unknown,
+): ComplianceAdmissionResult {
+  const message = error instanceof Error ? error.message : String(error);
+  const globalBackup = join(agentDir, "settings.json.last-compliant.bak");
+  const projectBackup = join(cwd, ".pi", "settings.json.last-compliant.bak");
+  return {
+    ok: false,
+    state: "degraded",
+    checkedAt: new Date().toISOString(),
+    attestationPath: getComplianceAttestationPath(config, agentDir),
+    activeSourceCount: 0,
+    diagnostics: [
+      {
+        code: "compliance_verification_failed",
+        severity: "error",
+        message: `Compliance verification failed closed: ${message}`,
+      },
+    ],
+    remediation: `Restore the last compliant settings backup (${globalBackup}; ${projectBackup}), or remove/disable the unapproved source; then regenerate the exact-source attestation and reload Pi.`,
   };
 }
 
@@ -1128,6 +1205,7 @@ class AgentRouterServiceDomainV2 {
 class AgentRouterServiceV2Controller {
   readonly service: AgentRouterServiceV2;
   readonly #loaded: Promise<LoadedRouterConfigV2>;
+  readonly #compliance: Promise<ComplianceAdmissionResult | undefined>;
   readonly #domain: Promise<AgentRouterServiceDomainV2 | undefined>;
   #unsubscribe: () => void = () => undefined;
   #disposePromise: Promise<void> | undefined;
@@ -1135,9 +1213,33 @@ class AgentRouterServiceV2Controller {
   constructor(events: AgentRouterServiceEventBus, options: RegisterAgentRouterServiceV2Options) {
     const configPath = options.configPath ?? getAgentRouterConfigPath();
     this.#loaded = options.loadConfiguration?.() ?? loadRouterConfigV2(configPath);
+    this.#compliance = this.#verifyActiveCompliance(options);
     this.#domain = this.#initializeDomain(events, options);
     this.service = this.#createService(options);
     this.#unsubscribe = this.#subscribeToDiscovery(events);
+  }
+
+  async #verifyActiveCompliance(
+    options: RegisterAgentRouterServiceV2Options,
+  ): Promise<ComplianceAdmissionResult | undefined> {
+    const loaded = await this.#loaded;
+    if (!loaded.ok || !loaded.config) return undefined;
+    const agentDir = options.configAgentDir ?? dirname(loaded.path);
+    const cwd = options.complianceCwd ?? process.cwd();
+    const request = { config: loaded.config, configPath: loaded.path, agentDir, cwd };
+    try {
+      if (options.verifyCompliance) return await options.verifyCompliance(request);
+      return await verifyActivePackageCompliance({
+        config: loaded.config,
+        cwd,
+        agentDir,
+        ...(options.complianceProjectTrusted === undefined
+          ? {}
+          : { projectTrusted: options.complianceProjectTrusted }),
+      });
+    } catch (error) {
+      return complianceFailure(loaded.config, agentDir, cwd, error);
+    }
   }
 
   async #initializeDomain(
@@ -1146,6 +1248,20 @@ class AgentRouterServiceV2Controller {
   ): Promise<AgentRouterServiceDomainV2 | undefined> {
     const loaded = await this.#loaded;
     if (!loaded.ok || !loaded.config) return undefined;
+    const compliance = await this.#compliance;
+    if (!compliance?.ok) {
+      if (compliance) {
+        try {
+          events.emit(
+            AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2,
+            complianceDegradedStatus(compliance),
+          );
+        } catch {
+          // Discovery remains authoritative even when an optional UI observer fails.
+        }
+      }
+      return undefined;
+    }
     const domain = new AgentRouterServiceDomainV2({
       config: loaded.config,
       configAgentDir: options.configAgentDir ?? dirname(loaded.path),
@@ -1173,13 +1289,10 @@ class AgentRouterServiceV2Controller {
       instanceId: options.instanceId ?? randomUUID(),
       capabilities: AGENT_ROUTER_SERVICE_V2_CAPABILITIES,
       inspectConfiguration: async () => {
-        const loaded = await this.#loaded;
-        return configurationStatus(loaded);
+        const [loaded, compliance] = await Promise.all([this.#loaded, this.#compliance]);
+        return configurationStatus(loaded, compliance);
       },
-      inspectSupervisor: async () => {
-        const domain = await this.#requireDomain();
-        return domain.inspectSupervisor();
-      },
+      inspectSupervisor: () => this.#inspectSupervisor(),
       runJob: <TResult = unknown, TPayload = unknown>(
         request: AgentRouterServiceJobRequestV2<TPayload>,
       ) => this.#streamJob<TResult, TPayload>(request).result(),
@@ -1223,11 +1336,40 @@ class AgentRouterServiceV2Controller {
         const domain = await this.#requireDomain();
         return domain.runJanitor();
       },
-      doctor: async () => {
-        const domain = await this.#requireDomain();
-        return domain.doctor();
-      },
+      doctor: () => this.#doctor(),
       drain: (reason) => this.#drainIfConfigured(reason),
+    };
+  }
+
+  async #inspectSupervisor(): Promise<AgentRouterSupervisorStatusV2> {
+    const domain = await this.#domain;
+    if (domain) return domain.inspectSupervisor();
+    const compliance = await this.#compliance;
+    if (compliance && !compliance.ok) return complianceDegradedStatus(compliance);
+    return (await this.#requireDomain()).inspectSupervisor();
+  }
+
+  async #doctor(): Promise<AgentRouterSupervisorDoctorV2> {
+    const domain = await this.#domain;
+    if (domain) return domain.doctor();
+    const compliance = await this.#compliance;
+    if (!compliance || compliance.ok) return (await this.#requireDomain()).doctor();
+    return {
+      ok: false,
+      inspectedAt: new Date().toISOString(),
+      supervisor: complianceDegradedStatus(compliance),
+      findings: [
+        ...compliance.diagnostics.map((item) => ({
+          code: item.code,
+          severity: "error" as const,
+          message: item.message,
+        })),
+        {
+          code: "compliance_remediation",
+          severity: "info",
+          message: compliance.remediation,
+        },
+      ],
     };
   }
 
@@ -1294,7 +1436,13 @@ class AgentRouterServiceV2Controller {
   async #requireDomain(): Promise<AgentRouterServiceDomainV2> {
     const domain = await this.#domain;
     if (domain) return domain;
-    const status = configurationStatus(await this.#loaded);
+    const [loaded, compliance] = await Promise.all([this.#loaded, this.#compliance]);
+    const status = configurationStatus(loaded, compliance);
+    if (status.state === "compliance-degraded" && compliance) {
+      throw new Error(
+        `Agent Router V2 service work is blocked by compliance admission. ${compliance.remediation}`,
+      );
+    }
     throw new Error(
       `Agent Router V2 service is not configured (${status.state}). ${
         status.state === "migration-required" ? status.migrationCommand : status.setupCommand

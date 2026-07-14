@@ -11,6 +11,7 @@ import {
 } from "../src/service/index.js";
 import { AttemptCleanupManager } from "../src/worker/cleanup.js";
 import { AgentWorkerClient } from "../src/worker/index.js";
+import { compliantAdmission } from "./helpers/compliance-fixtures.js";
 import { jobDescriptor } from "./helpers/supervisor-fixtures.js";
 import { echoCapability, isProcessAlive } from "./helpers/worker-fixtures.js";
 
@@ -83,6 +84,7 @@ async function serviceHarness(fault?: string, options: { supervisedRouting?: boo
       diagnostics: [],
     }),
     configAgentDir,
+    verifyCompliance: async () => compliantAdmission(join(configAgentDir, "admission.json")),
     cleanupManager,
     workerClient,
     createAttemptRoot: async (_jobId, attemptId) => {

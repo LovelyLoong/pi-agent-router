@@ -250,11 +250,13 @@ export async function requireConfiguredAgentRouterServiceV2(
   const details = configuration.diagnostics.map((item) => item.message).join("; ");
   const action =
     configuration.state === "migration-required"
-      ? configuration.migrationCommand
-      : `${configuration.setupCommand} and ${configuration.doctorCommand}`;
+      ? `Run ${configuration.migrationCommand}.`
+      : configuration.state === "compliance-degraded" && configuration.compliance
+        ? configuration.compliance.remediation
+        : `Run ${configuration.setupCommand} and ${configuration.doctorCommand}.`;
   throw new AgentRouterServiceDiscoveryError(
     configuration.state === "missing" ? "service-unconfigured" : "service-config-invalid",
-    `${details || "Agent Router V2 configuration is unavailable."} Run ${action}.`,
+    `${details || "Agent Router V2 configuration is unavailable."} ${action}`,
     configuration,
   );
 }

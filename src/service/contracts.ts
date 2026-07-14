@@ -117,13 +117,27 @@ export function isAgentRouterServiceV1(value: unknown): value is AgentRouterServ
   );
 }
 
-export type AgentRouterConfigurationStateV2 = AgentRouterConfigurationState | "migration-required";
+export type AgentRouterConfigurationStateV2 =
+  | AgentRouterConfigurationState
+  | "migration-required"
+  | "compliance-degraded";
+
+export interface AgentRouterComplianceStatusV1 {
+  state: "compliant" | "degraded";
+  checkedAt: string;
+  attestationPath: string;
+  activeSourceCount: number;
+  settingsHash?: string | undefined;
+  diagnostics: RouterDiagnostic[];
+  remediation: string;
+}
 
 export interface AgentRouterConfigurationStatusV2
   extends Omit<AgentRouterConfigurationStatus, "state"> {
   state: AgentRouterConfigurationStateV2;
   migrationCommand: "/agent-router migrate-v2";
   configVersion?: 2 | undefined;
+  compliance?: AgentRouterComplianceStatusV1 | undefined;
 }
 
 export interface AgentRouterSupervisorStatusV2 {

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -8,7 +8,11 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import agentRouterExtension from "../extensions/index.js";
-import { writeStarterRouterConfigV2 } from "../src/config/index.js";
+import {
+  auditActiveComplianceSources,
+  createComplianceAttestation,
+} from "../src/compliance/index.js";
+import { createStarterRouterConfigV2, writeStarterRouterConfigV2 } from "../src/config/index.js";
 import type {
   RouteDecision,
   RouteEvent,
@@ -35,6 +39,39 @@ async function temporaryAgentDir(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "pi-agent-router-extension-"));
   temporaryDirectories.push(directory);
   return directory;
+}
+
+async function writeComplianceLock(agentDir: string): Promise<void> {
+  const config = createStarterRouterConfigV2();
+  const inventory = await auditActiveComplianceSources({
+    cwd: process.cwd(),
+    agentDir,
+    compliance: config.compliance,
+  });
+  const now = new Date();
+  const attestation = createComplianceAttestation({
+    inventory,
+    generatedAt: now.toISOString(),
+    reviews: new Map(
+      inventory.sources.map((source) => [
+        source.sourceId,
+        {
+          classification: source.findings.length > 0 ? "router-internal" : "no-pi-ai-dispatch",
+          review: {
+            reviewedBy: "extension-fixture",
+            reviewedAt: now.toISOString(),
+            validUntil: new Date(now.getTime() + 86_400_000).toISOString(),
+            tools: ["pi-agent-router-compliance-v1"],
+            evidence: ["extension-test-fixture"],
+          },
+        } as const,
+      ]),
+    ),
+  });
+  await writeFile(
+    join(agentDir, config.compliance.attestationPath),
+    `${JSON.stringify(attestation, null, 2)}\n`,
+  );
 }
 
 function registry(): ModelRegistry {
@@ -103,6 +140,7 @@ function context(modelRegistry = registry()) {
     cwd: process.cwd(),
     modelRegistry,
     hasUI: true,
+    isProjectTrusted: vi.fn(() => true),
     ui: { notify, confirm, setStatus },
   } as unknown as ExtensionCommandContext & {
     ui: { notify: typeof notify; confirm: typeof confirm; setStatus: typeof setStatus };
@@ -218,7 +256,7 @@ describe("Pi extension lifecycle", () => {
     await command.handler("setup", ctx);
     const second = await readFile(join(agentDir, "agent-router.json"), "utf8");
 
-    expect(JSON.parse(first)).toMatchObject({ configVersion: 2 });
+    expect(first).toContain('"configVersion": 2');
     expect(second).toBe(first);
     expect(ctx.ui.notify).toHaveBeenCalledWith(
       expect.stringContaining("overwrite existing"),
@@ -230,6 +268,7 @@ describe("Pi extension lifecycle", () => {
     const agentDir = await temporaryAgentDir();
     vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     await writeStarterRouterConfigV2(join(agentDir, "agent-router.json"));
+    await writeComplianceLock(agentDir);
     const state = harness();
     const command = state.commands.get("agent-router");
     if (!command) throw new Error("Agent Router command was not registered.");
@@ -278,10 +317,42 @@ describe("Pi extension lifecycle", () => {
     expect(state.busListeners.has(AGENT_ROUTER_DISCOVERY_TOPIC_V2)).toBe(false);
   });
 
+  it("surfaces missing compliance evidence as a blocking degraded TUI state", async () => {
+    const agentDir = await temporaryAgentDir();
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    await writeStarterRouterConfigV2(join(agentDir, "agent-router.json"));
+    const state = harness();
+    const command = state.commands.get("agent-router");
+    if (!command) throw new Error("Agent Router command was not registered.");
+    const ctx = context();
+
+    await state.lifecycle.get("session_start")?.({}, ctx);
+    await command.handler("status", ctx);
+    expect(state.entries.at(-1)).toMatchObject({
+      type: "pi-agent-router.status",
+      data: expect.stringContaining("Agent Router Supervisor · degraded"),
+    });
+    expect(String(state.entries.at(-1)?.data)).toContain("compliance_attestation_missing");
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-agent-router",
+      expect.stringContaining("degraded"),
+    );
+
+    await command.handler("service", ctx);
+    expect(String(state.entries.at(-1)?.data)).toContain("compliance-degraded");
+    expect(String(state.entries.at(-1)?.data)).toContain("last compliant settings backup");
+    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+      expect.stringContaining("compliance blocks managed work"),
+      "warning",
+    );
+    await state.lifecycle.get("session_shutdown")?.();
+  });
+
   it("routes operational subcommands through the typed V2 service boundary", async () => {
     const agentDir = await temporaryAgentDir();
     vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     await writeStarterRouterConfigV2(join(agentDir, "agent-router.json"));
+    await writeComplianceLock(agentDir);
     const state = harness();
     const command = state.commands.get("agent-router");
     if (!command) throw new Error("Agent Router command was not registered.");
@@ -313,7 +384,9 @@ describe("Pi extension lifecycle", () => {
     expect(state.busListeners.has(AGENT_ROUTER_DISCOVERY_TOPIC_V2)).toBe(false);
   });
 
-  it("turns redacted route events into one compact expandable transcript entry", () => {
+  it("turns redacted route events into one compact expandable transcript entry", async () => {
+    const agentDir = await temporaryAgentDir();
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     const state = harness();
     const listener = state.busListeners.get(PI_ROUTE_EVENT_BUS_TOPIC);
     if (!listener) throw new Error("Route event listener was not registered.");
@@ -332,6 +405,6 @@ describe("Pi extension lifecycle", () => {
         selectedTarget: { model: "provider/mini", thinkingLevel: "medium" },
       },
     });
-    state.lifecycle.get("session_shutdown")?.();
+    await state.lifecycle.get("session_shutdown")?.();
   });
 });

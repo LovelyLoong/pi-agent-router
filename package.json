@@ -30,6 +30,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./compliance": "./src/compliance/index.ts",
     "./config": "./src/config/index.ts",
     "./contracts": "./src/contracts/index.ts",
     "./execution": "./src/execution/index.ts",

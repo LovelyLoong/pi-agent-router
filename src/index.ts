@@ -1,3 +1,4 @@
+export * from "./compliance/index.js";
 export * from "./config/index.js";
 export * from "./contracts/index.js";
 export * from "./execution/index.js";
