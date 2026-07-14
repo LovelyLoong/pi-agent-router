@@ -125,4 +125,4 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 
 ## Next exact action
 
-Create the verified local T107 commit, then stop. T108 remains pending and unstarted; do not begin compliance admission without a new explicit developer decision.
+T107 implementation and evidence are committed locally at `5a02489921b7f2b1764f51ba48c748fd5f9f9ac3`. Stop here. T108 remains pending and unstarted; do not begin compliance admission without a new explicit developer decision.
