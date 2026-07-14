@@ -354,9 +354,9 @@ export class AgentJobSupervisorCore {
 
   getOwnedJobIds(ownerId: string): string[] {
     const included = new Set(
-      [...this.#jobs.values()]
-        .filter((record) => record.descriptor.owner.ownerId === ownerId)
-        .map((record) => record.descriptor.jobId),
+      [...this.#jobs.values()].flatMap((record) =>
+        record.descriptor.owner.ownerId === ownerId ? [record.descriptor.jobId] : [],
+      ),
     );
     let changed = true;
     while (changed) {
@@ -370,7 +370,7 @@ export class AgentJobSupervisorCore {
         changed = true;
       }
     }
-    return [...included].sort();
+    return [...included].sort((left, right) => left.localeCompare(right));
   }
 
   snapshot(): AgentJobSupervisorSnapshot {
@@ -385,10 +385,12 @@ export class AgentJobSupervisorCore {
       state: this.#state,
       jobs,
       queuedJobIds: this.#queue.orderedJobIds(),
-      activeJobIds: jobs
-        .filter((job) => job.lease && job.lease.state !== "released")
-        .map((job) => job.jobId),
-      releasedOwnerIds: [...this.#releasedOwnerIds].sort(),
+      activeJobIds: jobs.flatMap((job) =>
+        job.lease && job.lease.state !== "released" ? [job.jobId] : [],
+      ),
+      releasedOwnerIds: [...this.#releasedOwnerIds].sort((left, right) =>
+        left.localeCompare(right),
+      ),
       ownershipTransfers: structuredClone(this.#ownershipTransfers),
       limits: structuredClone(this.#config.limits),
     };

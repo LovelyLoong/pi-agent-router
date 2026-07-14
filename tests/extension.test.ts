@@ -278,6 +278,41 @@ describe("Pi extension lifecycle", () => {
     expect(state.busListeners.has(AGENT_ROUTER_DISCOVERY_TOPIC_V2)).toBe(false);
   });
 
+  it("routes operational subcommands through the typed V2 service boundary", async () => {
+    const agentDir = await temporaryAgentDir();
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    await writeStarterRouterConfigV2(join(agentDir, "agent-router.json"));
+    const state = harness();
+    const command = state.commands.get("agent-router");
+    if (!command) throw new Error("Agent Router command was not registered.");
+    const ctx = context();
+
+    await state.lifecycle.get("session_start")?.({}, ctx);
+    for (const args of ["service", "jobs", "job missing", "tree", "audit", "janitor", "doctor"]) {
+      await command.handler(args, ctx);
+    }
+
+    expect(state.entries.map((entry) => entry.type)).toEqual(
+      expect.arrayContaining(["pi-agent-router.status", "pi-agent-router.doctor"]),
+    );
+    expect(state.entries.map((entry) => String(entry.data)).join("\n")).toEqual(
+      expect.stringContaining("Agent Router janitor"),
+    );
+    expect(state.entries.map((entry) => String(entry.data)).join("\n")).toEqual(
+      expect.stringContaining("Agent Router Supervisor Doctor · ok"),
+    );
+
+    await command.handler("drain", ctx);
+    expect(ctx.ui.confirm).toHaveBeenCalledWith(
+      "Drain the Agent Router supervisor?",
+      expect.stringContaining("stops new admission"),
+    );
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Agent Router supervisor drained.", "info");
+
+    await state.lifecycle.get("session_shutdown")?.();
+    expect(state.busListeners.has(AGENT_ROUTER_DISCOVERY_TOPIC_V2)).toBe(false);
+  });
+
   it("turns redacted route events into one compact expandable transcript entry", () => {
     const state = harness();
     const listener = state.busListeners.get(PI_ROUTE_EVENT_BUS_TOPIC);

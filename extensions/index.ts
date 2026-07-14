@@ -1,4 +1,8 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import {
   getAgentRouterConfigPath,
@@ -23,6 +27,7 @@ import {
   type AgentRouterJobAuditRecordV2,
   type AgentRouterJobInspectionV2,
   type AgentRouterJobTreeNodeV2,
+  type AgentRouterServiceV2,
   type AgentRouterSupervisorDoctorV2,
   type AgentRouterSupervisorStatusV2,
   discoverAgentRouterServiceV2,
@@ -91,11 +96,11 @@ function formatJobs(jobs: AgentRouterJobInspectionV2[]): string {
 
 function formatTree(nodes: AgentRouterJobTreeNodeV2[], depth = 0): string {
   return nodes
-    .flatMap((node) => [
-      `${"  ".repeat(depth)}${node.job.jobId} · ${node.job.lifecycleState}${node.job.terminalStatus ? `/${node.job.terminalStatus}` : ""}${node.job.dependencyIds.length ? ` · depends ${node.job.dependencyIds.join(",")}` : ""}`,
-      formatTree(node.children, depth + 1),
-    ])
-    .filter(Boolean)
+    .flatMap((node) => {
+      const row = `${"  ".repeat(depth)}${node.job.jobId} · ${node.job.lifecycleState}${node.job.terminalStatus ? `/${node.job.terminalStatus}` : ""}${node.job.dependencyIds.length ? ` · depends ${node.job.dependencyIds.join(",")}` : ""}`;
+      const children = formatTree(node.children, depth + 1);
+      return children ? [row, children] : [row];
+    })
     .join("\n");
 }
 
@@ -144,23 +149,226 @@ function notifyError(error: unknown, notify: (message: string, level: "error") =
   notify(error instanceof Error ? error.message : String(error), "error");
 }
 
-export default function agentRouterExtension(pi: ExtensionAPI): void {
-  const routeTasks = new Map<string, Extract<RouteEvent, { type: "route.requested" }>["task"]>();
-  const serviceHost = registerAgentRouterService(pi.events);
-  const serviceHostV2 = registerAgentRouterServiceV2(pi.events);
-  let currentContext: ExtensionContext | undefined;
-  const updateIndicator = (status: AgentRouterSupervisorStatusV2) => {
-    const active =
-      status.activeFullAgentJobs + status.activeCompletionJobs + status.activeControlPlaneJobs;
-    currentContext?.ui.setStatus(
-      "pi-agent-router",
-      `agents ${active} · queued ${status.queuedJobs} · degraded ${status.quarantinedCleanupItems}`,
-    );
-  };
+const AGENT_ROUTER_COMMAND_USAGE =
+  "Usage: /agent-router [service|status|jobs|job <id>|tree|audit [job-id]|janitor|doctor|doctor active|drain|setup|migrate-v2]";
 
+const AGENT_ROUTER_COMMAND_COMPLETIONS = [
+  "service",
+  "status",
+  "jobs",
+  "job ",
+  "tree",
+  "audit",
+  "janitor",
+  "doctor",
+  "doctor active",
+  "drain",
+  "setup",
+  "migrate-v2",
+] as const;
+
+function parseAgentRouterCommand(rawArgs: string): { verb: string; operand: string } {
+  const trimmed = rawArgs.trim();
+  const separator = trimmed.indexOf(" ");
+  return {
+    verb: (separator < 0 ? trimmed : trimmed.slice(0, separator)).toLowerCase() || "status",
+    operand: separator < 0 ? "" : trimmed.slice(separator + 1).trim(),
+  };
+}
+
+function activeAgentCount(status: AgentRouterSupervisorStatusV2): number {
+  return status.activeFullAgentJobs + status.activeCompletionJobs + status.activeControlPlaneJobs;
+}
+
+function setSupervisorIndicator(
+  ctx: ExtensionContext,
+  status: AgentRouterSupervisorStatusV2,
+): void {
+  ctx.ui.setStatus(
+    "pi-agent-router",
+    `agents ${activeAgentCount(status)} · queued ${status.queuedJobs} · degraded ${status.quarantinedCleanupItems}`,
+  );
+}
+
+async function refreshSupervisorIndicator(
+  ctx: ExtensionContext,
+  service: AgentRouterServiceV2,
+): Promise<AgentRouterSupervisorStatusV2> {
+  const status = await service.inspectSupervisor();
+  setSupervisorIndicator(ctx, status);
+  return status;
+}
+
+async function runServiceCommand(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promise<void> {
+  const service = await discoverAgentRouterServiceV2(pi.events);
+  const configuration = await service.inspectConfiguration();
+  pi.appendEntry(
+    STATUS_ENTRY_TYPE,
+    [
+      `Agent Router service v${service.contractVersion}`,
+      `instance: ${service.instanceId}`,
+      `package: ${service.packageVersion}`,
+      `config: ${configuration.state} (${configuration.path})`,
+      `authority: ${configuration.admissionAuthority}`,
+      ...(configuration.state === "migration-required"
+        ? [`action: ${configuration.migrationCommand}`]
+        : []),
+    ].join("\n"),
+  );
+  ctx.ui.notify("Agent Router V2 service discovery passed.", "info");
+}
+
+async function runActiveDoctorCommand(
+  pi: ExtensionAPI,
+  ctx: ExtensionCommandContext,
+): Promise<void> {
+  if (
+    ctx.hasUI &&
+    !(await ctx.ui.confirm(
+      "Run paid Agent Router probes?",
+      "Active Doctor sends one bounded minimal request to each configured candidate. Static supervisor Doctor is free.",
+    ))
+  ) {
+    ctx.ui.notify("Active Doctor cancelled.", "info");
+    return;
+  }
+  const runtime = await AgentRouterRuntime.create({
+    modelRegistry: ctx.modelRegistry,
+    cwd: ctx.cwd,
+  });
+  const result = await runtime.doctor("active");
+  pi.appendEntry(DOCTOR_ENTRY_TYPE, formatDoctor(result));
+  ctx.ui.notify("Agent Router active Doctor complete.", "info");
+}
+
+async function runDrainCommand(
+  ctx: ExtensionCommandContext,
+  service: AgentRouterServiceV2,
+): Promise<void> {
+  if (
+    ctx.hasUI &&
+    !(await ctx.ui.confirm(
+      "Drain the Agent Router supervisor?",
+      "This stops new admission and cancels all queued or running Router jobs.",
+    ))
+  ) {
+    ctx.ui.notify("Supervisor drain cancelled.", "info");
+    return;
+  }
+  await service.drain("operator-command");
+  await refreshSupervisorIndicator(ctx, service);
+  ctx.ui.notify("Agent Router supervisor drained.", "info");
+}
+
+async function runConfiguredSupervisorCommand(
+  pi: ExtensionAPI,
+  ctx: ExtensionCommandContext,
+  service: AgentRouterServiceV2,
+  verb: string,
+  operand: string,
+): Promise<boolean> {
+  switch (verb) {
+    case "status":
+      pi.appendEntry(
+        STATUS_ENTRY_TYPE,
+        formatSupervisorStatus(await refreshSupervisorIndicator(ctx, service)),
+      );
+      ctx.ui.notify("Agent Router supervisor status added to the transcript.", "info");
+      return true;
+    case "jobs":
+      pi.appendEntry(STATUS_ENTRY_TYPE, formatJobs(await service.inspectJobs()));
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    case "job":
+      if (!operand) return false;
+      pi.appendEntry(
+        STATUS_ENTRY_TYPE,
+        formatJobs(await service.inspectJobs({ jobId: operand, includeTerminal: true, limit: 1 })),
+      );
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    case "tree": {
+      const rendered = formatTree(await service.inspectJobTree({ includeTerminal: true }));
+      pi.appendEntry(STATUS_ENTRY_TYPE, rendered || "Agent Router tree · no jobs");
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    }
+    case "audit":
+      pi.appendEntry(
+        STATUS_ENTRY_TYPE,
+        formatAudit(
+          await service.inspectAudit({ ...(operand ? { jobId: operand } : {}), limit: 50 }),
+        ),
+      );
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    case "janitor": {
+      const result = await service.runJanitor();
+      pi.appendEntry(
+        STATUS_ENTRY_TYPE,
+        `Agent Router janitor · attempted ${result.attempted} · reclaimed ${result.reclaimed} · remaining ${result.remaining}`,
+      );
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    }
+    case "doctor":
+      if (operand) return false;
+      pi.appendEntry(DOCTOR_ENTRY_TYPE, formatSupervisorDoctor(await service.doctor()));
+      await refreshSupervisorIndicator(ctx, service);
+      return true;
+    case "drain":
+      await runDrainCommand(ctx, service);
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function handleAgentRouterCommand(
+  pi: ExtensionAPI,
+  rawArgs: string,
+  ctx: ExtensionCommandContext,
+): Promise<void> {
+  const { verb, operand } = parseAgentRouterCommand(rawArgs);
+  try {
+    if (verb === "setup") {
+      const written = await writeStarterRouterConfigV2(getAgentRouterConfigPath());
+      ctx.ui.notify(
+        `Wrote explicit V2 Agent Router configuration: ${written.path}. Reload Pi to activate it.`,
+        "info",
+      );
+      return;
+    }
+    if (verb === "migrate-v2") {
+      const migrated = await migrateRouterConfigFileToV2(getAgentRouterConfigPath());
+      ctx.ui.notify(
+        `Migrated Agent Router configuration to V2; backup: ${migrated.backupPath}. Reload Pi to activate it.`,
+        "info",
+      );
+      return;
+    }
+    if (verb === "service") {
+      await runServiceCommand(pi, ctx);
+      return;
+    }
+    if (verb === "doctor" && operand.toLowerCase() === "active") {
+      await runActiveDoctorCommand(pi, ctx);
+      return;
+    }
+    const service = await requireConfiguredAgentRouterServiceV2(pi.events);
+    if (!(await runConfiguredSupervisorCommand(pi, ctx, service, verb, operand))) {
+      ctx.ui.notify(AGENT_ROUTER_COMMAND_USAGE, "warning");
+    }
+  } catch (error) {
+    notifyError(error, ctx.ui.notify.bind(ctx.ui));
+  }
+}
+
+function registerAgentRouterRenderers(pi: ExtensionAPI): void {
   pi.registerEntryRenderer(AUDIT_ENTRY_TYPE, (entry, { expanded }, theme) => {
-    if (!isAuditRecord(entry.data))
+    if (!isAuditRecord(entry.data)) {
       return new Text(theme.fg("error", "Invalid route audit record."), 0, 0);
+    }
     const rendered = renderRouteAudit(entry.data, expanded);
     return new Text(
       entry.data.success ? theme.fg("success", rendered) : theme.fg("error", rendered),
@@ -170,8 +378,9 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerEntryRenderer(JOB_AUDIT_ENTRY_TYPE, (entry, _options, theme) => {
-    if (!isJobAuditRecord(entry.data))
+    if (!isJobAuditRecord(entry.data)) {
       return new Text(theme.fg("error", "Invalid Agent job audit record."), 0, 0);
+    }
     const rendered = formatAudit([entry.data]);
     return new Text(
       entry.data.terminalStatus === "succeeded"
@@ -190,15 +399,23 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
     DOCTOR_ENTRY_TYPE,
     (entry, _options, theme) => new Text(theme.fg("toolOutput", String(entry.data ?? "")), 0, 0),
   );
+}
 
+function subscribeAgentRouterEvents(
+  pi: ExtensionAPI,
+  routeTasks: Map<string, Extract<RouteEvent, { type: "route.requested" }>["task"]>,
+  getCurrentContext: () => ExtensionContext | undefined,
+): Array<() => void> {
   const unsubscribeJobAudit = pi.events.on(AGENT_ROUTER_JOB_AUDIT_TOPIC_V2, (value) => {
     if (isJobAuditRecord(value)) pi.appendEntry(JOB_AUDIT_ENTRY_TYPE, value);
   });
   const unsubscribeSupervisorStatus = pi.events.on(
     AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2,
     (value) => {
-      if (value && typeof value === "object" && "state" in value) {
-        updateIndicator(value as AgentRouterSupervisorStatusV2);
+      if (!value || typeof value !== "object" || !("state" in value)) return;
+      const currentContext = getCurrentContext();
+      if (currentContext) {
+        setSupervisorIndicator(currentContext, value as AgentRouterSupervisorStatusV2);
       }
     },
   );
@@ -214,11 +431,37 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
     if (!task) return;
     pi.appendEntry(AUDIT_ENTRY_TYPE, buildRouteAudit({ task, outcome: value.outcome }));
   });
+  return [unsubscribeJobAudit, unsubscribeSupervisorStatus, unsubscribeRouteEvents];
+}
+
+function registerAgentRouterCommand(pi: ExtensionAPI): void {
+  pi.registerCommand("agent-router", {
+    description:
+      "Agent Router V2 service operations (service, status, jobs, job, tree, audit, janitor, doctor, drain, setup, migrate-v2)",
+    getArgumentCompletions(prefix) {
+      const normalizedPrefix = prefix.toLowerCase();
+      const matches = AGENT_ROUTER_COMMAND_COMPLETIONS.flatMap((value) =>
+        value.startsWith(normalizedPrefix) ? [{ value, label: value }] : [],
+      );
+      return matches.length > 0 ? matches : null;
+    },
+    handler: (rawArgs, ctx) => handleAgentRouterCommand(pi, rawArgs, ctx),
+  });
+}
+
+export default function agentRouterExtension(pi: ExtensionAPI): void {
+  const routeTasks = new Map<string, Extract<RouteEvent, { type: "route.requested" }>["task"]>();
+  const serviceHost = registerAgentRouterService(pi.events);
+  const serviceHostV2 = registerAgentRouterServiceV2(pi.events);
+  let currentContext: ExtensionContext | undefined;
+
+  registerAgentRouterRenderers(pi);
+  const unsubscribers = subscribeAgentRouterEvents(pi, routeTasks, () => currentContext);
 
   pi.on("session_start", async (_event, ctx) => {
     currentContext = ctx;
     try {
-      updateIndicator(await serviceHostV2.service.inspectSupervisor());
+      setSupervisorIndicator(ctx, await serviceHostV2.service.inspectSupervisor());
     } catch {
       ctx.ui.setStatus("pi-agent-router", undefined);
     }
@@ -227,184 +470,11 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
   pi.on("session_shutdown", async () => {
     await serviceHostV2.dispose("session-shutdown");
     routeTasks.clear();
-    unsubscribeJobAudit();
-    unsubscribeSupervisorStatus();
-    unsubscribeRouteEvents();
+    for (const unsubscribe of unsubscribers) unsubscribe();
     serviceHost.dispose();
     currentContext?.ui.setStatus("pi-agent-router", undefined);
     currentContext = undefined;
   });
 
-  pi.registerCommand("agent-router", {
-    description:
-      "Agent Router V2 service operations (service, status, jobs, job, tree, audit, janitor, doctor, drain, setup, migrate-v2)",
-    getArgumentCompletions(prefix) {
-      const values = [
-        "service",
-        "status",
-        "jobs",
-        "job ",
-        "tree",
-        "audit",
-        "janitor",
-        "doctor",
-        "doctor active",
-        "drain",
-        "setup",
-        "migrate-v2",
-      ];
-      const matches = values
-        .filter((value) => value.startsWith(prefix.toLowerCase()))
-        .map((value) => ({ value, label: value }));
-      return matches.length > 0 ? matches : null;
-    },
-    handler: async (rawArgs, ctx) => {
-      const trimmed = rawArgs.trim();
-      const separator = trimmed.indexOf(" ");
-      const verb =
-        (separator < 0 ? trimmed : trimmed.slice(0, separator)).toLowerCase() || "status";
-      const operand = separator < 0 ? "" : trimmed.slice(separator + 1).trim();
-      const usage =
-        "Usage: /agent-router [service|status|jobs|job <id>|tree|audit [job-id]|janitor|doctor|doctor active|drain|setup|migrate-v2]";
-      try {
-        if (verb === "setup") {
-          const written = await writeStarterRouterConfigV2(getAgentRouterConfigPath());
-          ctx.ui.notify(
-            `Wrote explicit V2 Agent Router configuration: ${written.path}. Reload Pi to activate it.`,
-            "info",
-          );
-          return;
-        }
-        if (verb === "migrate-v2") {
-          const migrated = await migrateRouterConfigFileToV2(getAgentRouterConfigPath());
-          ctx.ui.notify(
-            `Migrated Agent Router configuration to V2; backup: ${migrated.backupPath}. Reload Pi to activate it.`,
-            "info",
-          );
-          return;
-        }
-        if (verb === "service") {
-          const service = await discoverAgentRouterServiceV2(pi.events);
-          const configuration = await service.inspectConfiguration();
-          pi.appendEntry(
-            STATUS_ENTRY_TYPE,
-            [
-              `Agent Router service v${service.contractVersion}`,
-              `instance: ${service.instanceId}`,
-              `package: ${service.packageVersion}`,
-              `config: ${configuration.state} (${configuration.path})`,
-              `authority: ${configuration.admissionAuthority}`,
-              ...(configuration.state === "migration-required"
-                ? [`action: ${configuration.migrationCommand}`]
-                : []),
-            ].join("\n"),
-          );
-          ctx.ui.notify("Agent Router V2 service discovery passed.", "info");
-          return;
-        }
-        if (verb === "doctor" && operand.toLowerCase() === "active") {
-          if (
-            ctx.hasUI &&
-            !(await ctx.ui.confirm(
-              "Run paid Agent Router probes?",
-              "Active Doctor sends one bounded minimal request to each configured candidate. Static supervisor Doctor is free.",
-            ))
-          ) {
-            ctx.ui.notify("Active Doctor cancelled.", "info");
-            return;
-          }
-          const runtime = await AgentRouterRuntime.create({
-            modelRegistry: ctx.modelRegistry,
-            cwd: ctx.cwd,
-          });
-          const result = await runtime.doctor("active");
-          pi.appendEntry(DOCTOR_ENTRY_TYPE, formatDoctor(result));
-          ctx.ui.notify("Agent Router active Doctor complete.", "info");
-          return;
-        }
-        const service = await requireConfiguredAgentRouterServiceV2(pi.events);
-        const updateIndicator = async () => {
-          const status = await service.inspectSupervisor();
-          const active =
-            status.activeFullAgentJobs +
-            status.activeCompletionJobs +
-            status.activeControlPlaneJobs;
-          ctx.ui.setStatus(
-            "pi-agent-router",
-            `agents ${active} · queued ${status.queuedJobs} · degraded ${status.quarantinedCleanupItems}`,
-          );
-          return status;
-        };
-        if (verb === "status") {
-          pi.appendEntry(STATUS_ENTRY_TYPE, formatSupervisorStatus(await updateIndicator()));
-          ctx.ui.notify("Agent Router supervisor status added to the transcript.", "info");
-          return;
-        }
-        if (verb === "jobs") {
-          pi.appendEntry(STATUS_ENTRY_TYPE, formatJobs(await service.inspectJobs()));
-          await updateIndicator();
-          return;
-        }
-        if (verb === "job" && operand) {
-          pi.appendEntry(
-            STATUS_ENTRY_TYPE,
-            formatJobs(
-              await service.inspectJobs({ jobId: operand, includeTerminal: true, limit: 1 }),
-            ),
-          );
-          await updateIndicator();
-          return;
-        }
-        if (verb === "tree") {
-          const rendered = formatTree(await service.inspectJobTree({ includeTerminal: true }));
-          pi.appendEntry(STATUS_ENTRY_TYPE, rendered || "Agent Router tree · no jobs");
-          await updateIndicator();
-          return;
-        }
-        if (verb === "audit") {
-          pi.appendEntry(
-            STATUS_ENTRY_TYPE,
-            formatAudit(
-              await service.inspectAudit({ ...(operand ? { jobId: operand } : {}), limit: 50 }),
-            ),
-          );
-          await updateIndicator();
-          return;
-        }
-        if (verb === "janitor") {
-          const result = await service.runJanitor();
-          pi.appendEntry(
-            STATUS_ENTRY_TYPE,
-            `Agent Router janitor · attempted ${result.attempted} · reclaimed ${result.reclaimed} · remaining ${result.remaining}`,
-          );
-          await updateIndicator();
-          return;
-        }
-        if (verb === "doctor" && !operand) {
-          pi.appendEntry(DOCTOR_ENTRY_TYPE, formatSupervisorDoctor(await service.doctor()));
-          await updateIndicator();
-          return;
-        }
-        if (verb === "drain") {
-          if (
-            ctx.hasUI &&
-            !(await ctx.ui.confirm(
-              "Drain the Agent Router supervisor?",
-              "This stops new admission and cancels all queued or running Router jobs.",
-            ))
-          ) {
-            ctx.ui.notify("Supervisor drain cancelled.", "info");
-            return;
-          }
-          await service.drain("operator-command");
-          await updateIndicator();
-          ctx.ui.notify("Agent Router supervisor drained.", "info");
-          return;
-        }
-        ctx.ui.notify(usage, "warning");
-      } catch (error) {
-        notifyError(error, ctx.ui.notify.bind(ctx.ui));
-      }
-    },
-  });
+  registerAgentRouterCommand(pi);
 }

@@ -154,7 +154,9 @@ export class AttemptCleanupManager {
       throw error;
     }
     let discovered = 0;
-    for (const name of entries.sort().slice(0, this.#config.janitorMaxItems)) {
+    for (const name of entries
+      .sort((left, right) => left.localeCompare(right))
+      .slice(0, this.#config.janitorMaxItems)) {
       if (!QUARANTINE_ENTRY_PATTERN.test(name)) continue;
       const path = resolve(quarantineRoot, name);
       if (dirname(path) !== quarantineRoot) continue;

@@ -247,6 +247,16 @@ function emptyCleanup(jobId: string): AgentRouterJobCleanupV2 {
   };
 }
 
+function copyCleanup(cleanup: AgentRouterJobCleanupV2): AgentRouterJobCleanupV2 {
+  return {
+    ok: cleanup.ok,
+    attempts: cleanup.attempts,
+    retained: cleanup.retained,
+    quarantined: cleanup.quarantined,
+    pathHash: cleanup.pathHash,
+  };
+}
+
 function mapWorkerStatus(
   result: AgentWorkerAttemptResult,
   cancellationReason: AgentRouterServiceCancelRequestV2["reason"] | undefined,
@@ -454,9 +464,9 @@ class AgentRouterServiceDomainV2 {
         return dependency ? [dependency] : [];
       }),
     });
-    return jobs
-      .filter((job) => !job.owner.parentJobId || !byId.has(job.owner.parentJobId))
-      .map(build);
+    return jobs.flatMap((job) =>
+      !job.owner.parentJobId || !byId.has(job.owner.parentJobId) ? [build(job)] : [],
+    );
   }
 
   inspectAudit(query: AgentRouterJobAuditQueryV2 = {}): AgentRouterJobAuditRecordV2[] {
@@ -843,78 +853,92 @@ class AgentRouterServiceDomainV2 {
     let attemptRoot: string | undefined;
     try {
       attemptRoot = await this.#createAttemptRoot(admission.jobId, admission.attempt.attemptId);
-      const result = await this.#workerClient.runAttempt({
-        identity: {
-          jobId: admission.jobId,
-          attemptId: admission.attempt.attemptId,
-          leaseId: admission.lease.leaseId,
-        },
-        capsule: {
-          cwd: managed.request.cwd,
-          configAgentDir: this.#configAgentDir,
-          attemptRoot,
-          deadlineAt: managed.request.job.descriptor.deadlineAt,
-          target: {
-            provider: admission.resource.provider,
-            modelId: splitModel(admission.resource.model)?.modelId ?? admission.resource.model,
-            thinkingLevel: admission.resource.thinkingLevel ?? "off",
-          },
-          execution: managed.request.job.execution
-            .payload as AgentWorkerAttemptRequest["capsule"]["execution"],
-          limits: this.#config.supervisor.ipc,
-        },
-        capabilities: managed.request.job.execution.capabilities ?? [],
-        retention: managed.request.job.descriptor.retention,
-        isActive: () => {
-          const snapshot = this.#supervisor.getJob(admission.jobId);
-          return snapshot?.lifecycleState === "starting" || snapshot?.lifecycleState === "running";
-        },
-        signal: managed.abortController.signal,
-        onLifecycleEvent: (event) => this.#onWorkerLifecycle(managed, admission, event),
-      });
-      managed.cleanup = {
-        ok: result.cleanup.ok,
-        attempts: result.cleanup.attempts,
-        retained: result.cleanup.retained,
-        quarantined: result.cleanup.quarantined,
-        pathHash: result.cleanup.pathHash,
-      };
-      managed.failureCode = result.failure?.code;
-      let status = mapWorkerStatus(result, managed.cancellationReason);
-      if (status === "succeeded" && managed.validateSuccess && !managed.validateSuccess()) {
-        status = "failed";
-        managed.failureCode = "output_contract_failed";
-      }
-      const mutation = this.#supervisor.completeJob(admission.jobId, { status });
-      this.#finishManagedJob(
-        managed,
-        status,
-        managed.cleanup,
-        status === "succeeded" ? result.result : undefined,
+      const result = await this.#workerClient.runAttempt(
+        this.#workerAttemptRequest(managed, admission, attemptRoot),
       );
-      this.#processMutation(mutation);
+      this.#completeAdmissionResult(managed, admission, result);
     } catch (error) {
-      const cleanup = attemptRoot
-        ? await this.#cleanupManager.cleanup(attemptRoot, managed.request.job.descriptor.retention)
-        : undefined;
-      managed.cleanup = cleanup
-        ? {
-            ok: cleanup.ok,
-            attempts: cleanup.attempts,
-            retained: cleanup.retained,
-            quarantined: cleanup.quarantined,
-            pathHash: cleanup.pathHash,
-          }
-        : emptyCleanup(admission.jobId);
-      managed.failureCode = error instanceof Error ? error.name : "worker_start_failed";
-      const status: AgentJobTerminalStatus = managed.cleanup.ok ? "failed" : "cleanup_failed";
-      const snapshot = this.#supervisor.getJob(admission.jobId);
-      if (snapshot && !snapshot.terminalStatus) {
-        const mutation = this.#supervisor.completeJob(admission.jobId, { status });
-        this.#finishManagedJob(managed, status, managed.cleanup);
-        this.#processMutation(mutation);
-      }
+      await this.#completeAdmissionFailure(managed, admission, attemptRoot, error);
     }
+  }
+
+  #workerAttemptRequest(
+    managed: ManagedJob,
+    admission: AgentJobAdmission,
+    attemptRoot: string,
+  ): AgentWorkerAttemptRequest {
+    return {
+      identity: {
+        jobId: admission.jobId,
+        attemptId: admission.attempt.attemptId,
+        leaseId: admission.lease.leaseId,
+      },
+      capsule: {
+        cwd: managed.request.cwd,
+        configAgentDir: this.#configAgentDir,
+        attemptRoot,
+        deadlineAt: managed.request.job.descriptor.deadlineAt,
+        target: {
+          provider: admission.resource.provider,
+          modelId: splitModel(admission.resource.model)?.modelId ?? admission.resource.model,
+          thinkingLevel: admission.resource.thinkingLevel ?? "off",
+        },
+        execution: managed.request.job.execution
+          .payload as AgentWorkerAttemptRequest["capsule"]["execution"],
+        limits: this.#config.supervisor.ipc,
+      },
+      capabilities: managed.request.job.execution.capabilities ?? [],
+      retention: managed.request.job.descriptor.retention,
+      isActive: () => {
+        const snapshot = this.#supervisor.getJob(admission.jobId);
+        return snapshot?.lifecycleState === "starting" || snapshot?.lifecycleState === "running";
+      },
+      signal: managed.abortController.signal,
+      onLifecycleEvent: (event) => this.#onWorkerLifecycle(managed, admission, event),
+    };
+  }
+
+  #completeAdmissionResult(
+    managed: ManagedJob,
+    admission: AgentJobAdmission,
+    result: AgentWorkerAttemptResult,
+  ): void {
+    const cleanup = copyCleanup(result.cleanup);
+    managed.cleanup = cleanup;
+    managed.failureCode = result.failure?.code;
+    let status = mapWorkerStatus(result, managed.cancellationReason);
+    if (status === "succeeded" && managed.validateSuccess && !managed.validateSuccess()) {
+      status = "failed";
+      managed.failureCode = "output_contract_failed";
+    }
+    const mutation = this.#supervisor.completeJob(admission.jobId, { status });
+    this.#finishManagedJob(
+      managed,
+      status,
+      cleanup,
+      status === "succeeded" ? result.result : undefined,
+    );
+    this.#processMutation(mutation);
+  }
+
+  async #completeAdmissionFailure(
+    managed: ManagedJob,
+    admission: AgentJobAdmission,
+    attemptRoot: string | undefined,
+    error: unknown,
+  ): Promise<void> {
+    const cleanupOutcome = attemptRoot
+      ? await this.#cleanupManager.cleanup(attemptRoot, managed.request.job.descriptor.retention)
+      : undefined;
+    const cleanup = cleanupOutcome ? copyCleanup(cleanupOutcome) : emptyCleanup(admission.jobId);
+    managed.cleanup = cleanup;
+    managed.failureCode = error instanceof Error ? error.name : "worker_start_failed";
+    const status: AgentJobTerminalStatus = cleanup.ok ? "failed" : "cleanup_failed";
+    const snapshot = this.#supervisor.getJob(admission.jobId);
+    if (!snapshot || snapshot.terminalStatus) return;
+    const mutation = this.#supervisor.completeJob(admission.jobId, { status });
+    this.#finishManagedJob(managed, status, cleanup);
+    this.#processMutation(mutation);
   }
 
   #onWorkerLifecycle(
@@ -1111,38 +1135,54 @@ class AgentRouterServiceV2Controller {
   constructor(events: AgentRouterServiceEventBus, options: RegisterAgentRouterServiceV2Options) {
     const configPath = options.configPath ?? getAgentRouterConfigPath();
     this.#loaded = options.loadConfiguration?.() ?? loadRouterConfigV2(configPath);
-    this.#domain = this.#loaded.then(async (loaded) => {
-      if (!loaded.ok || !loaded.config) return undefined;
-      const domain = new AgentRouterServiceDomainV2({
-        config: loaded.config,
-        configAgentDir: options.configAgentDir ?? dirname(loaded.path),
-        ...(options.workerClient ? { workerClient: options.workerClient } : {}),
-        ...(options.cleanupManager ? { cleanupManager: options.cleanupManager } : {}),
-        ...(options.createAttemptRoot ? { createAttemptRoot: options.createAttemptRoot } : {}),
-        ...(options.selectTarget ? { selectTarget: options.selectTarget } : {}),
-        onAudit: (record) => events.emit(AGENT_ROUTER_JOB_AUDIT_TOPIC_V2, record),
-        onStatus: (status) => events.emit(AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2, status),
-      });
-      if (!options.cleanupManager) await domain.runStartupJanitor(tmpdir());
-      try {
-        events.emit(AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2, domain.inspectSupervisor());
-      } catch {
-        // Discovery remains authoritative even when an optional UI observer fails.
-      }
-      return domain;
-    });
+    this.#domain = this.#initializeDomain(events, options);
+    this.service = this.#createService(options);
+    this.#unsubscribe = this.#subscribeToDiscovery(events);
+  }
 
-    this.service = {
+  async #initializeDomain(
+    events: AgentRouterServiceEventBus,
+    options: RegisterAgentRouterServiceV2Options,
+  ): Promise<AgentRouterServiceDomainV2 | undefined> {
+    const loaded = await this.#loaded;
+    if (!loaded.ok || !loaded.config) return undefined;
+    const domain = new AgentRouterServiceDomainV2({
+      config: loaded.config,
+      configAgentDir: options.configAgentDir ?? dirname(loaded.path),
+      ...(options.workerClient ? { workerClient: options.workerClient } : {}),
+      ...(options.cleanupManager ? { cleanupManager: options.cleanupManager } : {}),
+      ...(options.createAttemptRoot ? { createAttemptRoot: options.createAttemptRoot } : {}),
+      ...(options.selectTarget ? { selectTarget: options.selectTarget } : {}),
+      onAudit: (record) => events.emit(AGENT_ROUTER_JOB_AUDIT_TOPIC_V2, record),
+      onStatus: (status) => events.emit(AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2, status),
+    });
+    if (!options.cleanupManager) await domain.runStartupJanitor(tmpdir());
+    try {
+      events.emit(AGENT_ROUTER_SUPERVISOR_STATUS_TOPIC_V2, domain.inspectSupervisor());
+    } catch {
+      // Discovery remains authoritative even when an optional UI observer fails.
+    }
+    return domain;
+  }
+
+  #createService(options: RegisterAgentRouterServiceV2Options): AgentRouterServiceV2 {
+    return {
       contractVersion: AGENT_ROUTER_SERVICE_CONTRACT_VERSION_V2,
       serviceId: AGENT_ROUTER_SERVICE_ID,
       packageVersion: options.packageVersion ?? AGENT_ROUTER_PACKAGE_VERSION,
       instanceId: options.instanceId ?? randomUUID(),
       capabilities: AGENT_ROUTER_SERVICE_V2_CAPABILITIES,
-      inspectConfiguration: async () => configurationStatus(await this.#loaded),
-      inspectSupervisor: async () => (await this.#requireDomain()).inspectSupervisor(),
-      runJob: async <TResult = unknown, TPayload = unknown>(
+      inspectConfiguration: async () => {
+        const loaded = await this.#loaded;
+        return configurationStatus(loaded);
+      },
+      inspectSupervisor: async () => {
+        const domain = await this.#requireDomain();
+        return domain.inspectSupervisor();
+      },
+      runJob: <TResult = unknown, TPayload = unknown>(
         request: AgentRouterServiceJobRequestV2<TPayload>,
-      ) => await this.#streamJob<TResult, TPayload>(request).result(),
+      ) => this.#streamJob<TResult, TPayload>(request).result(),
       streamJob: <TResult = unknown, TPayload = unknown>(
         request: AgentRouterServiceJobRequestV2<TPayload>,
       ) => this.#streamJob<TResult, TPayload>(request),
@@ -1159,21 +1199,44 @@ class AgentRouterServiceV2Controller {
           await stream.result().catch(() => undefined);
         }
       },
-      inspectJobs: async (query) => (await this.#requireDomain()).inspectJobs(query),
-      inspectJobTree: async (query) => (await this.#requireDomain()).inspectJobTree(query),
-      inspectAudit: async (query) => (await this.#requireDomain()).inspectAudit(query),
-      cancelJob: async (request) => (await this.#requireDomain()).cancelJob(request),
-      releaseOwner: async (ownerId) => (await this.#requireDomain()).releaseOwner(ownerId),
-      runJanitor: async () => await (await this.#requireDomain()).runJanitor(),
-      doctor: async () => (await this.#requireDomain()).doctor(),
-      drain: async (reason) => await this.#drainIfConfigured(reason),
+      inspectJobs: async (query) => {
+        const domain = await this.#requireDomain();
+        return domain.inspectJobs(query);
+      },
+      inspectJobTree: async (query) => {
+        const domain = await this.#requireDomain();
+        return domain.inspectJobTree(query);
+      },
+      inspectAudit: async (query) => {
+        const domain = await this.#requireDomain();
+        return domain.inspectAudit(query);
+      },
+      cancelJob: async (request) => {
+        const domain = await this.#requireDomain();
+        return domain.cancelJob(request);
+      },
+      releaseOwner: async (ownerId) => {
+        const domain = await this.#requireDomain();
+        return domain.releaseOwner(ownerId);
+      },
+      runJanitor: async () => {
+        const domain = await this.#requireDomain();
+        return domain.runJanitor();
+      },
+      doctor: async () => {
+        const domain = await this.#requireDomain();
+        return domain.doctor();
+      },
+      drain: (reason) => this.#drainIfConfigured(reason),
     };
+  }
 
+  #subscribeToDiscovery(events: AgentRouterServiceEventBus): () => void {
     const unsubscribe = events.on(AGENT_ROUTER_DISCOVERY_TOPIC_V2, (value) => {
       if (!isAgentRouterDiscoveryRequestV2(value)) return;
       value.respond(this.service);
     });
-    this.#unsubscribe = typeof unsubscribe === "function" ? unsubscribe : () => undefined;
+    return typeof unsubscribe === "function" ? unsubscribe : () => undefined;
   }
 
   async releaseOwner(ownerId: string): Promise<number> {
@@ -1209,8 +1272,10 @@ class AgentRouterServiceV2Controller {
         const domain = await this.#requireDomain();
         domain.cancelJob({ jobId: request.job.descriptor.jobId, reason: "caller-aborted" });
       },
-      inspectJob: async () =>
-        (await this.#requireDomain()).inspectJob(request.job.descriptor.jobId),
+      inspectJob: async () => {
+        const domain = await this.#requireDomain();
+        return domain.inspectJob(request.job.descriptor.jobId);
+      },
     });
     if (request.job.descriptor.owner.kind !== "service" && !request.job.signal) {
       stream.fail(

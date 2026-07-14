@@ -49,9 +49,9 @@ Complete the Router-owned global Agent Supervisor so every full Agent, auxiliary
 - Lens reported no blocking error; reviewed state-machine complexity warnings remain.
 - The successful full run left no new Router Worker process or attempt root.
 
-## Sequential remaining work
+## Sequential task state
 
-- [ ] **T107 — Service ownership and operations (current, implementation in progress):** make service V2 own one Supervisor; bind caller/session/connection cancellation; implement stop-admission, bounded drain, reload, and shutdown; complete redacted lifecycle/audit; expose jobs/job/tree/audit/janitor/Doctor commands, typed inspection API, and lightweight active/queued/degraded status.
+- [x] **T107 — Service ownership and operations:** service V2 owns one Supervisor; binds caller/session/connection cancellation; implements stop-admission, bounded drain, reload, and shutdown; emits redacted lifecycle/audit; and exposes jobs/job/tree/audit/janitor/Doctor commands, typed inspection, and lightweight active/queued/degraded status.
 - [ ] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
 - [ ] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
 - [ ] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
@@ -95,18 +95,34 @@ T107 is complete only when all of the following are demonstrated:
 - Earlier focused T107 runs passed service lifecycle, real child Worker, extension, service discovery, cleanup, forced-exit, and drain suites.
 - No paid provider test, merge, publication, or `main` mutation was performed.
 
-### Still incomplete / must not be claimed done
+### At the pushed snapshot, still incomplete
+
+The following handoff items were open at commit `4eb48b2`; they are superseded by the completion evidence below.
 
 - Re-run the exact combined focused suite after checkout on the new machine, then run full `npm run check`, `npm audit --audit-level=high`, project LSP/Lens, `git diff --check`, and process/temp-root/listener/timer residue checks.
 - Review/refactor the new V2 orchestration hotspots reported by Lens (`AgentRouterServiceDomainV2`, V2 controller, and extension command handler); current findings are warnings, not verified blockers.
 - Reconcile any failed full-gate evidence, finish T107 coverage/evidence, and only then mark T107 complete. Do not begin T108 first.
 
+## T107 completion evidence — 2026-07-14
+
+- Restored and verified branch HEAD `4eb48b2ec3550b6483a03aa3aac95f11cc9773c5` before making the final T107-only slice.
+- Corrected the stale V2 service type-guard fixture so it covers every current inspection, owner-release, janitor, Doctor, and drain capability/method.
+- Split Worker admission request construction, successful finalization, and failure cleanup into bounded methods without changing the cleanup barrier; split V2 controller initialization, facade construction, and discovery subscription; and split command parsing, operations, renderers, and subscriptions out of the extension entrypoint.
+- Added command-level coverage for service, jobs, job, tree, audit, janitor, static Doctor, drain, status refresh, and discovery disposal through the typed V2 boundary.
+- Focused T107 gate: 7 files / 35 tests passed, including real Worker success, failed-judge cleanup-before-fallback, caller cancellation, forced Windows process-tree exit, reload drain, cleanup degradation/recovery, service lifecycle, extension operations, and contracts.
+- Exact `npm run check` under Node `v24.14.1` exited successfully with 21 files / 129 tests; TypeScript passed.
+- This machine's transparent source-file protection layer presents ciphertext to native Biome/Lens file reads under `C:\PiWorkbench`, producing `internalError/io: stream did not contain valid UTF-8` even though Node, Git, PowerShell, and LSP read valid UTF-8. To obtain real lint evidence instead of trusting that false-green native stage, all 84 tracked TypeScript/JSON files were passed from Node to Biome through `--stdin-file-path`: 84/84 passed with zero diagnostics and zero formatting or safe-fix differences.
+- Project LSP reported zero diagnostics in all six changed TypeScript files. The former admission, V2 controller-constructor, extension command-handler, and extension-entrypoint complexity findings were removed; the remaining host size/import/fan-out findings were reviewed as architectural boundaries rather than correctness blockers.
+- `npm audit --audit-level=high`: 0 vulnerabilities. `git diff --check`: clean.
+- Post-gate residue inspection found no `node.exe` running `agent-worker.mjs` and no Router attempt, quarantine, service-E2E, or Worker temp root. The full suite also verifies zero pending Supervisor timer and discovery-listener disposal.
+- No paid Doctor probe, merge, publication, push, or `main` mutation was performed.
+
 ## Known observations
 
 - A pre-fix Vitest 5-second parent timeout created separately identified sandbox-owned diagnostic residue before the final T106 run. Windows denied this session permission to terminate it. It is not evidence from the successful run and must not be targeted without exact ownership proof.
-- T106 Worker-layer behavior is verified. T107 now has a substantial pushed implementation but remains incomplete until the new-machine full gate, residue check, and complexity review pass.
+- T106 Worker-layer behavior remains verified. T107 is now complete after the new-machine full gate, residue check, typed command coverage, and bounded complexity refactor.
 - The Router and repository-workflow packages remain separate; this continuation does not modify `pi-repo-workflow`.
 
 ## Next exact action
 
-On the new machine, fetch and check out `work/add-global-agent-supervisor-continuation`, read `NEW-MACHINE-HANDOFF.md` and this ledger, verify a clean HEAD, rerun the listed focused/full gates, resolve findings, and complete T107 only.
+Create the verified local T107 commit, then stop. T108 remains pending and unstarted; do not begin compliance admission without a new explicit developer decision.
