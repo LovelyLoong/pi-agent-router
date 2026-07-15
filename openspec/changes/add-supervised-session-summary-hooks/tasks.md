@@ -17,7 +17,7 @@
 ## 3. Compatibility, Verification, and Handoff
 
 - [x] T005 [AC-004] [AC-005] [AC-006] Prove extension registration, fake-provider privacy/lifecycle behavior, context-resilience/workflow trigger compatibility, no foreground fallback, full regressions, LSP/lint/audit/OpenSpec/UTF-8, and zero Worker/temp residue.
-- [ ] T006 [AC-006] Update Router docs and the global Supervisor ledger with exact local evidence, create local commits only, prepare the developer review handoff, and leave human acceptance, activation, push, merge, publication, and T111 pending.
+- [x] T006 [AC-006] Update Router docs and the global Supervisor ledger with exact local evidence, create local commits only, prepare the developer review handoff, and leave human acceptance, activation, push, merge, publication, and T111 pending.
 
 ## Dependencies and Stop Conditions
 

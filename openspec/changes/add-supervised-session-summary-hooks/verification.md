@@ -1,4 +1,4 @@
-<!-- checkpoint-id: 66a198b7-83d1-4180-a5c4-a6e1a5687eff -->
+<!-- checkpoint-id: 18f4b9f8-014f-46b1-b0a4-e9f2ef6bf756 -->
 # Verification Ledger
 
 Allowed statuses: `unverified`, `passed`, `failed`, `blocked`, `deferred`.
@@ -11,7 +11,7 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 | AC-003 | passed | Requested branch entries execute through Pi generateBranchSummary in a selected real Worker with project-aware reserve tokens, custom/replace instructions, compatible preamble/file details/no-content behavior, and cleanup; fake-service tests preserve target/label state, submit no work when summary is not requested or entries are empty, keep descriptors private, and cancel every failure; Node 24 TypeScript and focused 4-file/46-test plus byte-identical Biome gates pass. | 2026-07-15T07:16:09.422Z |
 | AC-004 | passed | Compaction/tree fake-service tests validate descriptor schemas, hashed owners and aggregate-only task metadata while private messages/entries/paths/IDs/instructions remain only in execution capsules; real Service V2 audit excludes private compaction sentinel/path; package tests and static scan pass. | 2026-07-15T07:29:14.794Z |
 | AC-005 | passed | Every summary descriptor is bound, process-isolated, ephemeral, dependency/capability-free, finite-deadline and carries the hook signal; status/cleanup/malformed/service/abort tests explicitly cancel; real hanging summary Worker cancellation confirms no late output, process exit, cleanup and deleted attempt root; no Worker/temp residue remains. | 2026-07-15T07:29:14.794Z |
-| AC-006 | unverified | Planning target: existing triggers, deterministic/full gates, docs, ledger, and local review handoff. | - |
+| AC-006 | passed | Existing ctx.compact callers traverse Router without source changes; pi-repo-workflow custom hook composition is versioned/documented with Router-before-workflow as a T113 activation gate. Exact Node 24 check passed TypeScript and 23 files/163 tests; focused 5 files/55 tests, 94-file byte-identical Biome stdin, zero audit, strict OpenSpec/diff/UTF-8/static privacy and zero-residue gates pass. README/API/operations/session-summary docs and local commits 9b09956d95724491434aadad82ecc9593511776d plus 9196d3174b2d4e2bc773b8552db9e028b81819f5 make T110 reviewable; human acceptance/remotes/activation remain unclaimed. | 2026-07-15T07:39:33.075Z |
 
 ## Verification Notes
 
@@ -30,3 +30,5 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 - 2026-07-15T07:16:09.422Z: checkpoint 6c12dd9f-7b34-4efa-bb26-6b6b3b92d95a — T004 and AC-003 verified: Router now owns requested session_before_tree summaries through private selected-Worker execution, Pi-compatible budgeting/output, no-work navigation, cleanup gates, and explicit failure cancellation.
 
 - 2026-07-15T07:29:14.794Z: checkpoint 66a198b7-83d1-4180-a5c4-a6e1a5687eff — T005 verified: both Router summary hooks are Service V2-only, private, owner-bound, deadline/cleanup-gated, fail-closed, caller-compatible, package-regression clean, and leave zero Worker/temp residue.
+
+- 2026-07-15T07:39:33.075Z: checkpoint 18f4b9f8-014f-46b1-b0a4-e9f2ef6bf756 — T110 review-ready: all six tasks and criteria have automated evidence; implementation/docs commit 9b09956 and ledger commit 9196d31 are local only; T113 ordering/activation, remotes, human acceptance, and T111 remain pending.
