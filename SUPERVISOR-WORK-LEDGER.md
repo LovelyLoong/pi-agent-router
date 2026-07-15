@@ -53,7 +53,7 @@ Complete the Router-owned global Agent Supervisor so every full Agent, auxiliary
 
 - [x] **T107 — Service ownership and operations:** service V2 owns one Supervisor; binds caller/session/connection cancellation; implements stop-admission, bounded drain, reload, and shutdown; emits redacted lifecycle/audit; and exposes jobs/job/tree/audit/janitor/Doctor commands, typed inspection, and lightweight active/queued/degraded status.
 - [x] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
-- [ ] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
+- [x] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
 - [ ] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
 - [ ] **T111 — Hermes migration:** establish provenance and move background review to Router jobs with controlled ownership transfer.
 - [ ] **T112 — pi-web-access migration:** establish v0.13.0 provenance and move Pi-model summary drafts to Router while retaining documented provider-native exemptions.
@@ -130,6 +130,21 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 - Changed-source LSP diagnostics are clean. `npm audit --audit-level=high` reports 0 vulnerabilities, `git diff --check` is clean, Node confirms every changed file is valid UTF-8, and the full run left no Router Worker process or Router attempt/quarantine/test temp root.
 - T108 does not claim that the real active package set is already audited or activated; that controlled backup, attestation, and cutover remains T113. No human acceptance, paid probe, merge, publication, push, remote mutation, or `main` mutation is claimed.
 
+## T109 completion evidence — 2026-07-15
+
+- Created `work/migrate-pi-sessions-to-supervisor-v2` from clean `pi-sessions` main `846cfb8` and preserved the completed `route-session-ask-through-agent-router` Change as read-only V1 history.
+- Added a strict durable `migrate-pi-sessions-to-supervisor-v2` Change and Standard execution permit, then implemented the migration sequentially through local `pi-sessions` commit `82a7af7c4d1a5e66501ed93f3b5d74861da7c967` (`feat: migrate session workloads to Supervisor V2`).
+- Added one shared configured Service V2 consumer boundary for cached discovery, opaque hashed session owners, validated process-isolated/ephemeral job descriptors, finite caller/session signals, private Pi tool capability adaptation, streamed terminal cleanup gating, typed failures, and compatible redacted ask route evidence.
+- `session_ask` now submits a V2 `full-agent` job with private `read`/`grep`/`find`/`ls`, `session_search`, `session_read`, and `provide_results` capabilities. It preserves target/navigation/result/rendering/cancellation behavior while removing Service V1 execution, direct `runSessionAskAgent`, and `createLegacySessionAskExtension`.
+- Handoff extraction now submits a V2 `full-agent` job with private read-only workspace capabilities and `create_handoff_context`; foreground model/thinking no longer selects extraction, and structured capture/draft/command/cancellation behavior remains covered.
+- Manual, periodic, and bulk auto-title now submit V2 `completion` jobs. Router config is target authority; title prompts, normalization, error/empty/deadline behavior, session-epoch/state/UI behavior, bulk execution, and session-shutdown cancellation remain covered. Legacy model settings remain readable but non-authoritative.
+- Package metadata advertises Service contract V2 and all three managed workloads. Operations, upstream-maintenance, design supersession, developer, and review docs now describe Supervisor ownership, private payload boundaries, deferred T113 activation, and package/Git/settings rollback rather than an executable bypass.
+- The Router compliance scanner reports zero direct Pi Agent/completion findings across every `pi-sessions` extension source. No direct AgentSession, direct completion, Service V1 require, local Router runtime, or executable legacy ask fallback remains.
+- Focused shared/ask/handoff/title/compliance gate passed 5 files / 31 tests. Exact Node `v24.14.1` `npm run check` completed TypeScript and 29 files / 177 tests. Vitest timeout was raised from 20 to 40 seconds after protected-source parallel imports twice crossed the former limit; the exact gate then passed.
+- Native Biome/Lens still reports the known protected-source UTF-8 internal error, while Node-fed Biome verified 102/102 tracked/untracked managed files as valid UTF-8 with clean byte-identical output. LSP reported no diagnostics but timed out confirming 50 of 97 protected files; full Node 24 TypeScript is clean.
+- `npm audit --audit-level=high` reports 0 vulnerabilities; strict OpenSpec and `git diff --check` pass; no `agent-worker.mjs` process or Router attempt/quarantine root remained.
+- T109 did not mutate active settings, Router configuration, attestations, installed npm files, remotes, or `main`. Real package audit/backup/attestation/cutover remains T113. No paid probe or human acceptance is claimed.
+
 ## Known observations
 
 - A pre-fix Vitest 5-second parent timeout created separately identified sandbox-owned diagnostic residue before the final T106 run. Windows denied this session permission to terminate it. It is not evidence from the successful run and must not be targeted without exact ownership proof.
@@ -138,4 +153,4 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 
 ## Next exact action
 
-T108 implementation and evidence are complete locally. Stop here. T109 remains pending and must not begin without a new explicit developer decision.
+T109 implementation and evidence are complete locally. Stop here. T110 remains pending and must not begin without a new explicit developer decision.
