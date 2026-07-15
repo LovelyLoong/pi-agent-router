@@ -1,0 +1,25 @@
+<!-- checkpoint-id: e959f003-0e5f-46a3-a416-d5b7ca518cf1 -->
+# Verification Ledger
+
+Allowed statuses: `unverified`, `passed`, `failed`, `blocked`, `deferred`.
+Only `passed` counts as complete. Every `passed` row requires concrete evidence.
+
+| Criterion | Status | Evidence | Verified At |
+| --- | --- | --- | --- |
+| AC-001 | passed | Additive service transfer and core policy tests pass in focused 3 files/22 tests and full 23 files/165 tests. | 2026-07-15T08:51:59.858Z |
+| AC-002 | passed | Former-owner abort, service-owner release, cancellation, Worker exit, cleanup barrier, and zero-residue assertions pass. | 2026-07-15T08:51:59.858Z |
+| AC-003 | passed | Hashed transfer audit privacy and V2 compatibility pass; Node 24 TypeScript, 95/95 Node-fed Biome, zero-vulnerability audit, strict OpenSpec/diff/UTF-8 all pass. | 2026-07-15T08:51:59.858Z |
+
+## Verification Notes
+
+- Baseline: `ac4a493` on `work/add-global-agent-supervisor-continuation`.
+- This is a focused Router dependency for global T111; the Hermes companion Change remains separate.
+- Human acceptance is deferred to the final unified Supervisor review.
+
+- 2026-07-15T08:27:28.359Z: checkpoint 4d38ada3-ebd2-494f-8ea7-e213bf9c0fa5 — T001 planning authority verified: focused transfer Change strict-validates and Heavy permit 26a80cbd-0650-4f0d-82f7-73ff01e81b55 is active with no diagnostics.
+
+- 2026-07-15T08:33:31.052Z: checkpoint 78472abe-38e3-47ce-84e0-c61906fc606e — T002 verified: Service V2 exposes additive feature-detected ownership transfer and delegates admitted jobs to existing core policy.
+
+- 2026-07-15T08:34:51.254Z: checkpoint 41a149ea-c4c8-4664-9a05-55b72d38848b — T003 verified: successful transfer detaches only the former owner, service-owner lifecycle remains bounded, and terminal transfer audit is redacted.
+
+- 2026-07-15T08:51:59.858Z: checkpoint e959f003-0e5f-46a3-a416-d5b7ca518cf1 — T004 verified: transfer lifecycle/privacy and all stable protected-Windows package gates pass with zero owned residue.

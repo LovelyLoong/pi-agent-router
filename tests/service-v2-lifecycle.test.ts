@@ -266,6 +266,132 @@ describe("Agent Router service V2 lifecycle domain", () => {
     await expect(host.service.inspectSupervisor()).resolves.toMatchObject({ state: "stopped" });
   });
 
+  it("transfers an allowlisted review, detaches the former owner, and redacts audit", async () => {
+    const events = new TestEventBus();
+    const runAttempt = vi.fn(async (input: AgentWorkerAttemptRequest) => {
+      input.onLifecycleEvent?.({
+        type: "spawned",
+        jobId: input.identity.jobId,
+        attemptId: input.identity.attemptId,
+        processId: 43,
+        at: new Date(NOW).toISOString(),
+      });
+      await new Promise<void>((resolve) => {
+        if (input.signal?.aborted) resolve();
+        else input.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      input.onLifecycleEvent?.({
+        type: "exited",
+        jobId: input.identity.jobId,
+        attemptId: input.identity.attemptId,
+        at: new Date(NOW + 1).toISOString(),
+      });
+      input.onLifecycleEvent?.({
+        type: "cleanup_finished",
+        jobId: input.identity.jobId,
+        attemptId: input.identity.attemptId,
+        status: "cancelled",
+        at: new Date(NOW + 2).toISOString(),
+      });
+      return workerResult(input, "cancelled");
+    });
+    const host = registerAgentRouterServiceV2(events, hostOptions(runAttempt));
+    const caller = new AbortController();
+    const submitted = request("job:memory-review", "session:private-owner", caller.signal);
+    submitted.job.descriptor.task.taskKind = "memory-review";
+    submitted.job.descriptor.owner.policy = {
+      mode: "service-transfer",
+      ttlMs: 5_000,
+      purpose: "Finish an allowlisted background memory review.",
+      maxAttempts: 1,
+      maxRuntimeMs: 5_000,
+    };
+    const submittedDeadline = submitted.job.descriptor.deadlineAt;
+    const stream = host.service.streamJob(submitted);
+    await waitUntil(() => runAttempt.mock.calls.length === 1);
+
+    const transferJobOwnership = host.service.transferJobOwnership;
+    if (!transferJobOwnership) throw new Error("Ownership transfer is unavailable.");
+    const transfer = await transferJobOwnership({
+      jobId: "job:memory-review",
+      serviceOwnerId: "service:hermes-review",
+      reason: "PRIVATE transfer reason must not enter audit",
+    });
+    expect(transfer).toMatchObject({
+      jobId: "job:memory-review",
+      previousOwnerId: "session:private-owner",
+      serviceOwnerId: "service:hermes-review",
+    });
+    expect(submitted.job.descriptor.deadlineAt).toBe(submittedDeadline);
+    await expect(stream.inspect()).resolves.toMatchObject({
+      owner: { ownerId: "service:hermes-review", kind: "service" },
+      ownershipTransferred: true,
+    });
+
+    caller.abort("former-session-ended");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const afterFormerOwnerAbort = await stream.inspect();
+    expect(afterFormerOwnerAbort?.terminalStatus).toBeUndefined();
+    expect(afterFormerOwnerAbort?.lifecycleState).toBe("running");
+    await expect(host.service.releaseOwner("service:hermes-review")).resolves.toBe(1);
+    await expect(stream.result()).resolves.toMatchObject({
+      status: "cancelled",
+      cleanupComplete: true,
+    });
+
+    const audits = await host.service.inspectAudit({ jobId: "job:memory-review" });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      ownerKind: "plugin",
+      cancellationReason: "owner-ended",
+      ownershipTransfer: {
+        previousOwnerIdHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        serviceOwnerIdHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        transferredAt: transfer.transferredAt,
+        deadlineAt: transfer.deadlineAt,
+      },
+      cleanup: { ok: true },
+    });
+    const auditText = JSON.stringify(audits);
+    expect(auditText).not.toContain("session:private-owner");
+    expect(auditText).not.toContain("service:hermes-review");
+    expect(auditText).not.toContain("PRIVATE transfer reason");
+    await host.dispose();
+  });
+
+  it("keeps a failed transfer bound to the submitting owner", async () => {
+    const events = new TestEventBus();
+    const runAttempt = vi.fn(async (input: AgentWorkerAttemptRequest) => {
+      await new Promise<void>((resolve) => {
+        if (input.signal?.aborted) resolve();
+        else input.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return workerResult(input, "cancelled");
+    });
+    const host = registerAgentRouterServiceV2(events, hostOptions(runAttempt));
+    const caller = new AbortController();
+    const stream = host.service.streamJob(
+      request("job:bound-review", "session:bound-owner", caller.signal),
+    );
+    await waitUntil(() => runAttempt.mock.calls.length === 1);
+    const transferJobOwnership = host.service.transferJobOwnership;
+    if (!transferJobOwnership) throw new Error("Ownership transfer is unavailable.");
+
+    await expect(
+      transferJobOwnership({
+        jobId: "job:bound-review",
+        serviceOwnerId: "service:hermes-review",
+        reason: "This descriptor is bound.",
+      }),
+    ).rejects.toMatchObject({ code: "ownership_transfer_not_allowed" });
+    caller.abort("bound-owner-ended");
+    await expect(stream.result()).resolves.toMatchObject({
+      status: "cancelled",
+      cleanupComplete: true,
+    });
+    await host.dispose();
+  });
+
   it("keeps discovery registered when the drain deadline expires, then permits recovery", async () => {
     const events = new TestEventBus();
     let workerRequest: AgentWorkerAttemptRequest | undefined;

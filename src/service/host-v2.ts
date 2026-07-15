@@ -63,6 +63,8 @@ import {
   type AgentRouterJobCleanupV2,
   type AgentRouterJobInspectionV2,
   type AgentRouterJobTreeNodeV2,
+  type AgentRouterOwnershipTransferRequestV2,
+  type AgentRouterOwnershipTransferV2,
   type AgentRouterServiceCancelRequestV2,
   type AgentRouterServiceEventBus,
   type AgentRouterServiceJobQueryV2,
@@ -133,6 +135,7 @@ interface ManagedJob {
   cancellationReason?: AgentRouterServiceCancelRequestV2["reason"] | undefined;
   cleanup?: AgentRouterJobCleanupV2 | undefined;
   failureCode?: string | undefined;
+  ownershipTransfer?: AgentRouterOwnershipTransferV2 | undefined;
   processEscalated: boolean;
   processExited: boolean;
   lifecycle: Array<{ type: string; at: string }>;
@@ -573,6 +576,26 @@ class AgentRouterServiceDomainV2 {
       );
     }
     return true;
+  }
+
+  transferJobOwnership(
+    request: AgentRouterOwnershipTransferRequestV2,
+  ): AgentRouterOwnershipTransferV2 {
+    const managed = this.#jobs.get(request.jobId);
+    if (!managed?.accepted) {
+      throw new SupervisorAdmissionError(
+        "ownership_transfer_not_allowed",
+        `Job '${request.jobId}' is not admitted for ownership transfer.`,
+        request.jobId,
+      );
+    }
+    const mutation = this.#supervisor.transferOwnership(request);
+    managed.removeCallerAbort?.();
+    managed.removeCallerAbort = undefined;
+    managed.request.job.descriptor.deadlineAt = mutation.transfer.deadlineAt;
+    managed.ownershipTransfer = structuredClone(mutation.transfer);
+    this.#processMutation(mutation);
+    return structuredClone(mutation.transfer);
   }
 
   releaseOwner(ownerId: string): number {
@@ -1150,6 +1173,16 @@ class AgentRouterServiceDomainV2 {
       terminalStatus: status,
       ...(managed.cancellationReason ? { cancellationReason: managed.cancellationReason } : {}),
       ...(managed.failureCode ? { failureCode: managed.failureCode } : {}),
+      ...(managed.ownershipTransfer
+        ? {
+            ownershipTransfer: {
+              previousOwnerIdHash: ownerHash(managed.ownershipTransfer.previousOwnerId),
+              serviceOwnerIdHash: ownerHash(managed.ownershipTransfer.serviceOwnerId),
+              transferredAt: managed.ownershipTransfer.transferredAt,
+              deadlineAt: managed.ownershipTransfer.deadlineAt,
+            },
+          }
+        : {}),
       processEscalated: managed.processEscalated,
       processExited: managed.processExited,
       cleanup: structuredClone(cleanup),
@@ -1328,6 +1361,10 @@ class AgentRouterServiceV2Controller {
         const domain = await this.#requireDomain();
         return domain.cancelJob(request);
       },
+      transferJobOwnership: async (request) => {
+        const domain = await this.#requireDomain();
+        return domain.transferJobOwnership(request);
+      },
       releaseOwner: async (ownerId) => {
         const domain = await this.#requireDomain();
         return domain.releaseOwner(ownerId);
@@ -1405,7 +1442,11 @@ class AgentRouterServiceV2Controller {
       : scope.signal;
     const scopedRequest: AgentRouterServiceJobRequestV2<TPayload> = {
       ...request,
-      job: { ...request.job, signal },
+      job: {
+        ...request.job,
+        descriptor: structuredClone(request.job.descriptor),
+        signal,
+      },
     };
     const stream = new ManagedAgentJobStream<TResult>({
       jobId: request.job.descriptor.jobId,

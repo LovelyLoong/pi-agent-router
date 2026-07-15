@@ -42,6 +42,20 @@ Do not put the execution prompt, source documents/session entries, project instr
 
 `AgentRouterServiceV2` accepts an immutable `AgentJobDescriptorV2` plus a private execution payload and optional private capabilities. Non-service owners must provide an `AbortSignal`. Results are usable only when terminal status is `succeeded` and `cleanupComplete` is true.
 
+A consumer that needs bounded background continuation may feature-detect `transferJobOwnership`. The submitted descriptor must start with its caller/session owner and a `service-transfer` policy whose task kind, TTL, runtime, and attempt bounds fit Router configuration:
+
+```ts
+const stream = service.streamJob(request);
+if (!service.transferJobOwnership) throw new Error("Ownership transfer is unavailable.");
+const transfer = await service.transferJobOwnership({
+  jobId: stream.jobId,
+  serviceOwnerId: "service:memory-review",
+  reason: "Complete an allowlisted background memory review.",
+});
+```
+
+Transfer is atomic. A failed transfer leaves the original signal attached; a successful transfer detaches it and makes service-owner release, explicit cancellation, deadline, drain, and shutdown the remaining lifecycle boundaries. Terminal audit records only previous/service owner hashes and transfer/deadline timestamps, not raw owner ids or reason text. Consumers must not submit work as service-owned merely to bypass this handoff.
+
 The Router extension uses the same service for Pi summary hooks:
 
 ```ts

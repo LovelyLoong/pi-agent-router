@@ -169,6 +169,20 @@ export interface AgentRouterServiceCancelRequestV2 {
   reason: "caller-aborted" | "owner-ended" | "deadline" | "shutdown" | "operator";
 }
 
+export interface AgentRouterOwnershipTransferRequestV2 {
+  jobId: string;
+  serviceOwnerId: string;
+  reason: string;
+}
+
+export interface AgentRouterOwnershipTransferV2 {
+  jobId: string;
+  previousOwnerId: string;
+  serviceOwnerId: string;
+  transferredAt: string;
+  deadlineAt: string;
+}
+
 export interface AgentRouterJobCleanupV2 {
   ok: boolean;
   attempts: number;
@@ -218,6 +232,14 @@ export interface AgentRouterJobAuditRecordV2 {
   terminalStatus: AgentJobResultV2["status"];
   cancellationReason?: AgentRouterServiceCancelRequestV2["reason"] | undefined;
   failureCode?: string | undefined;
+  ownershipTransfer?:
+    | {
+        previousOwnerIdHash: string;
+        serviceOwnerIdHash: string;
+        transferredAt: string;
+        deadlineAt: string;
+      }
+    | undefined;
   processEscalated: boolean;
   processExited: boolean;
   cleanup: AgentRouterJobCleanupV2;
@@ -272,6 +294,9 @@ export interface AgentRouterServiceV2 {
   inspectJobTree(query?: AgentRouterServiceJobQueryV2): Promise<AgentRouterJobTreeNodeV2[]>;
   inspectAudit(query?: AgentRouterJobAuditQueryV2): Promise<AgentRouterJobAuditRecordV2[]>;
   cancelJob(request: AgentRouterServiceCancelRequestV2): Promise<boolean>;
+  transferJobOwnership?:
+    | ((request: AgentRouterOwnershipTransferRequestV2) => Promise<AgentRouterOwnershipTransferV2>)
+    | undefined;
   releaseOwner(ownerId: string): Promise<number>;
   runJanitor(): Promise<AgentRouterJanitorResultV2>;
   doctor(): Promise<AgentRouterSupervisorDoctorV2>;

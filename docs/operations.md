@@ -87,6 +87,12 @@ Route events and `RouteAuditRecord` may contain:
 
 They must not contain raw source sessions, complete prompts, project instructions, tool closures/results, secrets, or unredacted private payloads. Event sinks apply key/value redaction and size limits, but callers remain responsible for constructing a minimized task.
 
+## Supervisor V2 ownership transfer
+
+Ordinary jobs are bound to the submitting caller/session/connection signal. A descriptor may request `service-transfer`, but that is permission to attempt a later handoff—not automatic detachment. Service V2 delegates the request to the Supervisor, which requires an admitted nonterminal job, an allowlisted `taskKind` such as `memory-review`, configured TTL/attempt bounds, owner quota, an unreleased service owner, and no previous transfer.
+
+After atomic success, the former owner signal is detached. Release the returned service owner to cancel all remaining transferred work; deadline, explicit cancellation, drain, and shutdown also remain authoritative. Every terminal path still waits for Worker exit and cleanup. Audit exposes owner hashes and transfer timing only. A missing `transferJobOwnership` method is an incompatible Router for consumers that require detachment and must fail closed.
+
 ## Supervisor V2 compaction and tree hooks
 
 Router registers `session_before_compact` and `session_before_tree`. Requested summary work is a session-bound, finite-deadline, process-isolated, ephemeral Service V2 completion job. Raw preparation and branch entries remain in the selected private Worker capsule; public task/audit data contains aggregates only. Pi-compatible output is returned only after confirmed Worker exit and cleanup.
@@ -111,6 +117,6 @@ See [Supervised Compaction and Tree Summaries](session-summary-hooks.md) for out
 
 Source is published at `https://github.com/LovelyLoong/pi-agent-router` and is distributed from Git rather than npm. Clone it beside `https://github.com/LovelyLoong/pi-sessions` so the fork's `file:../pi-agent-router` dependency resolves, then run `npm ci` and `npm run check` in both repositories.
 
-The verified baseline is Windows, Node.js 24, and Pi 0.80.6. Earlier V1 activation evidence remains historical. T107-T110 Supervisor V2 source, compliance admission, consumer migration, and summary hooks are verified locally but are not yet the active-package claim. T113 must back up effective settings, verify package filters/order (including Router before workflow), create current attestations, perform cutover, and restart Pi.
+The verified package baseline is Windows, Node.js 24, and Pi 0.80.6; the workbench currently launches new Pi processes from compatible local core 0.80.7 and requires a final cross-version smoke gate. Earlier V1 activation evidence remains historical. T107-T110 Supervisor V2 source, compliance admission, consumer migration, summary hooks, and the focused T111 ownership-transfer prerequisite are verified locally but are not yet the active-package claim. T113 must back up effective settings, verify package filters/order (including Router before workflow), create current attestations, perform cutover, and restart Pi.
 
 No T110 push, merge, npm publication, GitHub Release, paid probe, active settings mutation, or human acceptance is claimed. Clean-clone/public portability remains a later authorized gate.
