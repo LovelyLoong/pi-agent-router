@@ -1,21 +1,21 @@
-<!-- checkpoint-id: e959f003-0e5f-46a3-a416-d5b7ca518cf1 -->
+<!-- checkpoint-id: d428c46c-5e39-4384-98fd-31c2d6c0b8f4 -->
 # Current Handoff
 
 > Keep this file concise and overwrite it at each checkpoint. Git preserves history.
 
-- **Last checkpoint:** 2026-07-15T08:51:59.858Z
-- **Branch / HEAD:** `work/add-global-agent-supervisor-continuation` / `ac4a4934c617`
+- **Last checkpoint:** 2026-07-15T08:58:07.945Z
+- **Branch / HEAD:** `work/add-global-agent-supervisor-continuation` / `0b81afea8f9d`
 - **Progress:** 3/3 acceptance criteria verified
-- **Task progress:** 4/5 implementation tasks complete
-- **Working tree:** `src/service/contracts.ts`, `src/service/host-v2.ts`, `tests/service-v2-lifecycle.test.ts`, `openspec/changes/expose-supervisor-ownership-transfer-v2/HANDOFF.md`, `openspec/changes/expose-supervisor-ownership-transfer-v2/design.md`, `openspec/changes/expose-supervisor-ownership-transfer-v2/proposal.md`, `openspec/changes/expose-supervisor-ownership-transfer-v2/specs/service-v2-ownership-transfer/spec.md`, `openspec/changes/expose-supervisor-ownership-transfer-v2/tasks.md`, `openspec/changes/expose-supervisor-ownership-transfer-v2/verification.md`
+- **Task progress:** 5/5 implementation tasks complete
+- **Working tree:** `openspec/changes/expose-supervisor-ownership-transfer-v2/tasks.md`
 
 ## Current Focus
 
-Complete T005 API/security review, docs, local commit, and Hermes dependency handoff.
+Router ownership-transfer dependency is complete; begin the separate Hermes companion Change.
 
 ## Next Exact Action
 
-Update API/operations docs, review the diff, commit this dependency locally, and finalize the companion handoff.
+Finalize this unit awaiting unified acceptance, then prepare and execute migrate-hermes-to-supervisor-v2 without stopping for intermediate human review.
 
 ## Blockers / Questions
 
@@ -23,12 +23,12 @@ Update API/operations docs, review the diff, commit this dependency locally, and
 
 ## Completed Since Previous Checkpoint
 
-- T001-T004
-- 3/3 criteria automated evidence
-- 3-file/22-test focused gate
-- 23-file/165-test full stable gate
-- 95-file protected-source Biome
-- zero audit and residue
+- 5/5 tasks
+- 3/3 criteria
+- commit 0b81afe
+- 23 files/165 tests
+- 95/95 protected-source Biome
+- zero vulnerabilities and residue
 
 ## Relevant Files
 
@@ -40,5 +40,5 @@ Update API/operations docs, review the diff, commit this dependency locally, and
 
 ## Recent Decisions / Discoveries
 
-- Fork-pool aggregate runs timed out different pre-existing process tests under protected Windows; each affected file passed alone and the full threads/no-file-parallelism gate passed.
-- Automated verification is not final unified human acceptance.
+- User authorized sequential T111-T117 and final unified acceptance.
+- This focused slice changed no active configuration, attestations, package order, or remotes.

@@ -1,4 +1,4 @@
-<!-- checkpoint-id: e959f003-0e5f-46a3-a416-d5b7ca518cf1 -->
+<!-- checkpoint-id: d428c46c-5e39-4384-98fd-31c2d6c0b8f4 -->
 # Verification Ledger
 
 Allowed statuses: `unverified`, `passed`, `failed`, `blocked`, `deferred`.
@@ -6,9 +6,9 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 
 | Criterion | Status | Evidence | Verified At |
 | --- | --- | --- | --- |
-| AC-001 | passed | Additive service transfer and core policy tests pass in focused 3 files/22 tests and full 23 files/165 tests. | 2026-07-15T08:51:59.858Z |
-| AC-002 | passed | Former-owner abort, service-owner release, cancellation, Worker exit, cleanup barrier, and zero-residue assertions pass. | 2026-07-15T08:51:59.858Z |
-| AC-003 | passed | Hashed transfer audit privacy and V2 compatibility pass; Node 24 TypeScript, 95/95 Node-fed Biome, zero-vulnerability audit, strict OpenSpec/diff/UTF-8 all pass. | 2026-07-15T08:51:59.858Z |
+| AC-001 | passed | Service V2 transfer delegates to configured atomic core policy; focused and full tests pass. | 2026-07-15T08:58:07.945Z |
+| AC-002 | passed | Former-owner detach occurs only after success; service-owner/deadline/drain cancellation remains cleanup-gated. | 2026-07-15T08:58:07.945Z |
+| AC-003 | passed | Hash-only transfer audit, caller descriptor immutability, additive consumer compatibility, docs, and final gates pass. | 2026-07-15T08:58:07.945Z |
 
 ## Verification Notes
 
@@ -23,3 +23,5 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 - 2026-07-15T08:34:51.254Z: checkpoint 41a149ea-c4c8-4664-9a05-55b72d38848b — T003 verified: successful transfer detaches only the former owner, service-owner lifecycle remains bounded, and terminal transfer audit is redacted.
 
 - 2026-07-15T08:51:59.858Z: checkpoint e959f003-0e5f-46a3-a416-d5b7ca518cf1 — T004 verified: transfer lifecycle/privacy and all stable protected-Windows package gates pass with zero owned residue.
+
+- 2026-07-15T08:58:07.945Z: checkpoint d428c46c-5e39-4384-98fd-31c2d6c0b8f4 — Ownership-transfer dependency review-ready: 5/5 tasks and 3/3 criteria pass; local commit 0b81afe enables sequential Hermes migration.

@@ -16,7 +16,7 @@
 ## 3. Verification and Handoff
 
 - [x] T004 [AC-001] [AC-002] [AC-003] Add deterministic lifecycle/privacy/compatibility tests and run focused/full/type/lint/audit/OpenSpec/residue gates.
-- [ ] T005 [AC-003] Review the API/security boundary, update API/operations docs, create the local commit, and prepare the Hermes dependency handoff.
+- [x] T005 [AC-003] Review the API/security boundary, update API/operations docs, create the local commit, and prepare the Hermes dependency handoff.
 
 ## Dependencies and Stop Conditions
 
