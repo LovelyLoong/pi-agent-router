@@ -2,7 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AgentWorkerClient } from "../src/worker/index.js";
+import {
+  AgentWorkerClient,
+  type AgentWorkerExecution,
+  assertValidWorkerAttemptRequest,
+} from "../src/worker/index.js";
 import { echoCapability, workerRequest } from "./helpers/worker-fixtures.js";
 
 const temporaryDirectories: string[] = [];
@@ -28,6 +32,52 @@ function faultClient(fault: string): AgentWorkerClient {
   });
 }
 
+function userMessage(text: string): unknown {
+  return {
+    role: "user",
+    content: [{ type: "text", text }],
+    timestamp: Date.now(),
+  };
+}
+
+function compactionExecution(): AgentWorkerExecution {
+  return {
+    kind: "session-compaction",
+    customInstructions: "Preserve the verified checkpoint.",
+    preparation: {
+      firstKeptEntryId: "entry:kept",
+      messagesToSummarize: [userMessage("PRIVATE_COMPACTION_SENTINEL")],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      tokensBefore: 4_096,
+      fileOps: {
+        read: ["src/read-only.ts"],
+        written: [],
+        edited: ["src/modified.ts"],
+      },
+      settings: { enabled: true, reserveTokens: 2_048, keepRecentTokens: 1_024 },
+    },
+  };
+}
+
+function treeSummaryExecution(): AgentWorkerExecution {
+  return {
+    kind: "session-tree-summary",
+    entries: [
+      {
+        type: "message",
+        id: "entry:private",
+        parentId: null,
+        timestamp: Date.now(),
+        message: userMessage("PRIVATE_TREE_SENTINEL"),
+      },
+    ],
+    customInstructions: "Focus on the branch decision.",
+    replaceInstructions: false,
+    reserveTokens: 2_048,
+  };
+}
+
 describe("versioned worker protocol validation", () => {
   it.each([
     ["malformed", "invalid_protocol"],
@@ -42,6 +92,92 @@ describe("versioned worker protocol validation", () => {
       capabilities: [echoCapability()],
     });
     await expect(faultClient(fault).runAttempt(request)).rejects.toMatchObject({ code });
+  });
+
+  it.each([
+    ["compaction", compactionExecution(), "WORKER_COMPLETION_OK"],
+    ["tree summary", treeSummaryExecution(), "Summary of that exploration"],
+  ] as const)(
+    "executes a private %s capsule in the isolated Worker",
+    async (_label, execution, text) => {
+      const request = await workerRequest(await temporaryDirectory(), {
+        execution,
+        capabilities: [],
+      });
+
+      const result = await new AgentWorkerClient({
+        environment: { PI_AGENT_ROUTER_TEST_MODE: "deterministic" },
+      }).runAttempt(request);
+
+      expect(result).toMatchObject({ status: "succeeded", cleanup: { ok: true } });
+      expect(JSON.stringify(result.result)).toContain(text);
+      if (execution.kind === "session-compaction") {
+        expect(result.result).toMatchObject({
+          firstKeptEntryId: "entry:kept",
+          tokensBefore: 4_096,
+          details: {
+            readFiles: ["src/read-only.ts"],
+            modifiedFiles: ["src/modified.ts"],
+          },
+        });
+      } else {
+        expect(result.result).toMatchObject({ readFiles: [], modifiedFiles: [] });
+      }
+    },
+    20_000,
+  );
+
+  it("keeps split-turn history and prefix calls inside one private Worker result", async () => {
+    const execution = compactionExecution();
+    if (execution.kind !== "session-compaction") throw new Error("Expected compaction fixture.");
+    execution.preparation.isSplitTurn = true;
+    execution.preparation.turnPrefixMessages = [userMessage("PRIVATE_SPLIT_PREFIX")];
+    const request = await workerRequest(await temporaryDirectory(), {
+      execution,
+      capabilities: [],
+    });
+
+    const result = await new AgentWorkerClient({
+      environment: { PI_AGENT_ROUTER_TEST_MODE: "deterministic" },
+    }).runAttempt(request);
+
+    expect(result).toMatchObject({ status: "succeeded", cleanup: { ok: true } });
+    expect(JSON.stringify(result.result)).toContain("**Turn Context (split turn):**");
+    expect(JSON.stringify(result.result).match(/WORKER_COMPLETION_OK/g)).toHaveLength(2);
+  }, 20_000);
+
+  it("returns Pi's compatible no-content branch summary without provider inference", async () => {
+    const execution = treeSummaryExecution();
+    if (execution.kind !== "session-tree-summary") throw new Error("Expected tree fixture.");
+    execution.entries = [{ type: "label", id: "entry:label-only" }];
+    const request = await workerRequest(await temporaryDirectory(), {
+      execution,
+      capabilities: [],
+    });
+
+    const result = await new AgentWorkerClient({
+      environment: { PI_AGENT_ROUTER_TEST_MODE: "deterministic" },
+    }).runAttempt(request);
+
+    expect(result).toMatchObject({
+      status: "succeeded",
+      result: { summary: "No content to summarize", readFiles: [], modifiedFiles: [] },
+      cleanup: { ok: true },
+    });
+  }, 20_000);
+
+  it("rejects malformed private summary preparation before spawning", async () => {
+    const execution = compactionExecution();
+    if (execution.kind !== "session-compaction") throw new Error("Expected compaction fixture.");
+    execution.preparation.fileOps.read = [42 as unknown as string];
+    const request = await workerRequest(await temporaryDirectory(), {
+      execution,
+      capabilities: [],
+    });
+
+    expect(() => assertValidWorkerAttemptRequest(request)).toThrow(
+      "Worker attempt request is malformed or exceeds its declared capability count.",
+    );
   });
 
   it("rejects an oversized private run payload before spawning", async () => {

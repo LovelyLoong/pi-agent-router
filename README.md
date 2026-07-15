@@ -16,7 +16,9 @@ V1 provides:
 - passive health, explicit static/active Doctor modes, redacted events, route audit, and a feedback seam;
 - a production integration in the sibling maintained `pi-sessions@0.8.0` fork.
 
-Node.js 24 and Pi 0.80.6 are the verified Windows baseline. Real explicit configuration and local-package activation have been verified; existing Pi processes must restart after changing package selection.
+Node.js 24 and Pi 0.80.6 are the verified Windows baseline. Real explicit configuration and local-package activation have been verified for V1; the T107-T110 Supervisor V2 continuation is currently local source and remains inactive until the controlled T113 audit/backup/attestation cutover.
+
+Supervisor V2 adds one long-lived lifecycle domain for Router-owned Agent/completion work, isolated child Workers, owner/dependency/deadline/quota admission, cleanup barriers, typed inspection, compliance admission, migrated `pi-sessions` workloads, and supervised compaction/tree hooks.
 
 ## Core invariants
 
@@ -27,6 +29,9 @@ Node.js 24 and Pi 0.80.6 are the verified Windows baseline. Real explicit config
 5. Every candidate attempt receives a fresh Pi session and exact configured model/thinking level.
 6. Static Doctor makes no paid inference requests. Active Doctor runs only when explicitly requested and remains bounded.
 7. Feedback is recorded through a versioned interface; V1 never rewrites policy or configuration automatically.
+8. Service V2 publishes no success or fallback before the selected Worker exits and cleanup completes.
+9. `session_before_compact` and `session_before_tree` keep raw Pi preparation private and explicitly cancel every Router failure so Pi cannot use foreground fallback.
+10. Controlled activation must order Router before `pi-repo-workflow`; the workflow provider-neutral ledger result may override Router while its native fallback retains the supervised result.
 
 ## Clone and set up
 
@@ -99,7 +104,7 @@ import {
 } from "pi-agent-router";
 ```
 
-Subpath exports are available for `config`, `contracts`, `execution`, `health`, `observability`, `routing`, and `runtime`.
+Subpath exports are available for `compliance`, `config`, `contracts`, `execution`, `health`, `observability`, `routing`, `runtime`, `service`, `supervisor`, and `worker`.
 
 A caller constructs a minimized task, registers its output contract, and supplies a factory for the private per-attempt payload:
 
@@ -119,6 +124,7 @@ Do not capture raw data in `task`, event metadata, or audit labels. Private data
 
 - [Operations, configuration, deadlines, health, and recovery](docs/operations.md)
 - [Caller, executor, event, audit, and feedback APIs](docs/api.md)
+- [Supervised compaction/tree hooks, privacy, ordering, and rollback](docs/session-summary-hooks.md)
 - pi-sessions installation, activation, maintenance, and rollback: `../pi-sessions/docs/agent-router.md`
 - [Developer review packet](docs/review-packet.md)
 
@@ -130,8 +136,8 @@ npm run check
 npm audit --audit-level=high
 ```
 
-The complete check currently covers 9 test files and 56 tests. The sibling `pi-sessions` check covers 27 files and 163 tests, including an actual service-backed `AgentRouterRuntime`/`PiSdkExecutor` timeout-to-fallback integration. GitHub CI repeats the Node.js 24 check for every `main` push and pull request.
+The local T110 gate covers 23 test files and 163 tests. The sibling T109 `pi-sessions` gate covers 29 files and 177 tests. GitHub CI remains historical until the later publication/CI task is separately authorized.
 
 ## Scope
 
-V1 includes only the in-process Pi SDK executor. External CLI/process executors, answer grading, learned policies, evaluator loops, and automatic configuration proposals are deferred to separate packages and reviewed changes. npm publication and GitHub Releases are not part of the current distribution model.
+V1 includes the in-process Pi SDK executor. Supervisor V2 additionally runs managed Agent/completion/summary work in isolated child processes, but active-package cutover remains T113. External CLI executors, answer grading, learned policies, evaluator loops, and automatic configuration proposals remain outside this package. npm publication and GitHub Releases are not part of the current distribution model.

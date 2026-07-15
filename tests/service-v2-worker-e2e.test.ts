@@ -10,7 +10,7 @@ import {
   registerAgentRouterServiceV2,
 } from "../src/service/index.js";
 import { AttemptCleanupManager } from "../src/worker/cleanup.js";
-import { AgentWorkerClient } from "../src/worker/index.js";
+import { AgentWorkerClient, type AgentWorkerExecution } from "../src/worker/index.js";
 import { compliantAdmission } from "./helpers/compliance-fixtures.js";
 import { jobDescriptor } from "./helpers/supervisor-fixtures.js";
 import { echoCapability, isProcessAlive } from "./helpers/worker-fixtures.js";
@@ -152,6 +152,48 @@ function request(jobId: string, signal: AbortSignal) {
   };
 }
 
+function summaryRequest(jobId: string, signal: AbortSignal, execution: AgentWorkerExecution) {
+  const descriptor = jobDescriptor({
+    jobId,
+    jobClass: "completion",
+    ownerId: `session:${jobId}`,
+    ownerKind: "session",
+    taskKind: execution.kind,
+    now: Date.now(),
+  });
+  descriptor.task.requirements.requiresReasoning = false;
+  return {
+    modelRegistry: {} as ModelRegistry,
+    cwd: process.cwd(),
+    job: {
+      descriptor,
+      execution: { payload: execution },
+      signal,
+    },
+  };
+}
+
+function summaryCompactionExecution(): AgentWorkerExecution {
+  return {
+    kind: "session-compaction",
+    preparation: {
+      firstKeptEntryId: "entry:kept",
+      messagesToSummarize: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "PRIVATE_SUMMARY_SERVICE_SENTINEL" }],
+          timestamp: Date.now(),
+        },
+      ],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      tokensBefore: 8_192,
+      fileOps: { read: ["src/private-read.ts"], written: [], edited: [] },
+      settings: { enabled: true, reserveTokens: 2_048, keepRecentTokens: 1_024 },
+    },
+  };
+}
+
 async function expectMissing(path: string): Promise<void> {
   await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 }
@@ -186,6 +228,87 @@ describe("Agent Router service V2 real Worker lifecycle", () => {
     });
     expect(JSON.stringify(audit)).not.toContain("PRIVATE_SERVICE_V2_SENTINEL");
     expect(JSON.stringify(audit)).not.toContain(attemptRoots[0]);
+    await host.dispose();
+  }, 20_000);
+
+  it("runs private Pi compaction in a real completion-class Worker before cleanup", async () => {
+    const { host, cleanupManager, attemptRoots } = await serviceHarness();
+
+    const result = await host.service.runJob(
+      summaryRequest(
+        "job:service-summary",
+        new AbortController().signal,
+        summaryCompactionExecution(),
+      ),
+    );
+
+    expect(result).toMatchObject({
+      status: "succeeded",
+      cleanupComplete: true,
+      output: {
+        firstKeptEntryId: "entry:kept",
+        tokensBefore: 8_192,
+        details: { readFiles: ["src/private-read.ts"], modifiedFiles: [] },
+      },
+      inspection: { lifecycleState: "released", cleanup: { ok: true } },
+    });
+    expect(JSON.stringify(result.output)).toContain("WORKER_COMPLETION_OK");
+    expect(attemptRoots).toHaveLength(1);
+    await expectMissing(attemptRoots[0] as string);
+    expect(cleanupManager.status()).toMatchObject({ degraded: false, quarantineCount: 0 });
+    const audit = await host.service.inspectAudit({ jobId: "job:service-summary" });
+    expect(audit).toEqual([
+      expect.objectContaining({
+        jobClass: "completion",
+        terminalStatus: "succeeded",
+        processExited: true,
+        cleanup: expect.objectContaining({ ok: true }),
+      }),
+    ]);
+    expect(JSON.stringify(audit)).not.toContain("PRIVATE_SUMMARY_SERVICE_SENTINEL");
+    expect(JSON.stringify(audit)).not.toContain("src/private-read.ts");
+    await host.dispose();
+  }, 20_000);
+
+  it("cancels and cleans an owner-bound summary Worker without applying late output", async () => {
+    const { host, attemptRoots } = await serviceHarness("hang");
+    const controller = new AbortController();
+    const pending = host.service.runJob(
+      summaryRequest("job:service-summary-cancel", controller.signal, summaryCompactionExecution()),
+    );
+    for (let index = 0; index < 100; index += 1) {
+      const jobs = await host.service.inspectJobs({ jobId: "job:service-summary-cancel" });
+      if (jobs[0]?.processState === "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    controller.abort("summary-owner-ended");
+    const result = await pending;
+
+    expect(result).toMatchObject({
+      status: "cancelled",
+      cleanupComplete: true,
+      inspection: {
+        cancellationReason: "caller-aborted",
+        processState: "exited",
+        cleanup: { ok: true },
+      },
+    });
+    expect(result.output).toBeUndefined();
+    expect(isProcessAlive(result.inspection.lease?.processId ?? -1)).toBe(false);
+    expect(attemptRoots).toHaveLength(1);
+    await expectMissing(attemptRoots[0] as string);
+    await expect(
+      host.service.inspectAudit({ jobId: "job:service-summary-cancel" }),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        jobClass: "completion",
+        terminalStatus: "cancelled",
+        cancellationReason: "caller-aborted",
+        processExited: true,
+        cleanup: expect.objectContaining({ ok: true }),
+      }),
+    ]);
     await host.dispose();
   }, 20_000);
 

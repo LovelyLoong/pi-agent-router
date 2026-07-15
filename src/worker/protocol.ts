@@ -40,6 +40,27 @@ export interface AgentWorkerCapabilityManifest {
   parameters: unknown;
 }
 
+export interface AgentWorkerFileOperations {
+  read: string[];
+  written: string[];
+  edited: string[];
+}
+
+export interface AgentWorkerCompactionPreparation {
+  firstKeptEntryId: string;
+  messagesToSummarize: unknown[];
+  turnPrefixMessages: unknown[];
+  isSplitTurn: boolean;
+  tokensBefore: number;
+  previousSummary?: string | undefined;
+  fileOps: AgentWorkerFileOperations;
+  settings: {
+    enabled: boolean;
+    reserveTokens: number;
+    keepRecentTokens: number;
+  };
+}
+
 export type AgentWorkerExecution =
   | {
       kind: "agent";
@@ -52,6 +73,18 @@ export type AgentWorkerExecution =
       systemPrompt: string;
       messages: unknown[];
       maxTokens?: number | undefined;
+    }
+  | {
+      kind: "session-compaction";
+      preparation: AgentWorkerCompactionPreparation;
+      customInstructions?: string | undefined;
+    }
+  | {
+      kind: "session-tree-summary";
+      entries: unknown[];
+      customInstructions?: string | undefined;
+      replaceInstructions?: boolean | undefined;
+      reserveTokens: number;
     };
 
 export interface AgentWorkerRunCapsule {
@@ -190,14 +223,97 @@ function nonEmpty(value: string): boolean {
   return value.trim().length > 0;
 }
 
-function validExecution(execution: AgentWorkerExecution): boolean {
-  if (execution.kind === "agent") return typeof execution.prompt === "string";
+function validStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function validOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function validPositiveInteger(value: unknown): boolean {
+  return Number.isInteger(value) && Number(value) > 0;
+}
+
+function validFileOperations(value: unknown): value is AgentWorkerFileOperations {
+  if (!value || typeof value !== "object") return false;
+  const operations = value as Partial<AgentWorkerFileOperations>;
   return (
-    typeof execution.systemPrompt === "string" &&
-    Array.isArray(execution.messages) &&
-    (execution.maxTokens === undefined ||
-      (Number.isInteger(execution.maxTokens) && execution.maxTokens > 0))
+    validStringList(operations.read) &&
+    validStringList(operations.written) &&
+    validStringList(operations.edited)
   );
+}
+
+function validCompactionSettings(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const settings = value as AgentWorkerCompactionPreparation["settings"];
+  if (typeof settings.enabled !== "boolean") return false;
+  if (!validPositiveInteger(settings.reserveTokens)) return false;
+  return Number.isInteger(settings.keepRecentTokens) && settings.keepRecentTokens >= 0;
+}
+
+function validCompactionPreparation(value: unknown): value is AgentWorkerCompactionPreparation {
+  if (!value || typeof value !== "object") return false;
+  const preparation = value as Partial<AgentWorkerCompactionPreparation>;
+  if (typeof preparation.firstKeptEntryId !== "string" || !nonEmpty(preparation.firstKeptEntryId)) {
+    return false;
+  }
+  if (!Array.isArray(preparation.messagesToSummarize)) return false;
+  if (!Array.isArray(preparation.turnPrefixMessages)) return false;
+  if (typeof preparation.isSplitTurn !== "boolean") return false;
+  if (!Number.isInteger(preparation.tokensBefore) || Number(preparation.tokensBefore) < 0) {
+    return false;
+  }
+  if (!validOptionalString(preparation.previousSummary)) return false;
+  return validFileOperations(preparation.fileOps) && validCompactionSettings(preparation.settings);
+}
+
+function validCompletionExecution(
+  execution: Extract<AgentWorkerExecution, { kind: "completion" }>,
+): boolean {
+  if (typeof execution.systemPrompt !== "string" || !Array.isArray(execution.messages)) {
+    return false;
+  }
+  return execution.maxTokens === undefined || validPositiveInteger(execution.maxTokens);
+}
+
+function validCompactionExecution(
+  execution: Extract<AgentWorkerExecution, { kind: "session-compaction" }>,
+): boolean {
+  return (
+    validCompactionPreparation(execution.preparation) &&
+    validOptionalString(execution.customInstructions)
+  );
+}
+
+function validTreeSummaryExecution(
+  execution: Extract<AgentWorkerExecution, { kind: "session-tree-summary" }>,
+): boolean {
+  if (!Array.isArray(execution.entries)) return false;
+  if (!validOptionalString(execution.customInstructions)) return false;
+  if (
+    execution.replaceInstructions !== undefined &&
+    typeof execution.replaceInstructions !== "boolean"
+  ) {
+    return false;
+  }
+  return validPositiveInteger(execution.reserveTokens);
+}
+
+function validExecution(execution: AgentWorkerExecution): boolean {
+  switch (execution.kind) {
+    case "agent":
+      return typeof execution.prompt === "string";
+    case "completion":
+      return validCompletionExecution(execution);
+    case "session-compaction":
+      return validCompactionExecution(execution);
+    case "session-tree-summary":
+      return validTreeSummaryExecution(execution);
+    default:
+      return false;
+  }
 }
 
 export function assertValidWorkerAttemptRequest(request: AgentWorkerAttemptRequest): void {

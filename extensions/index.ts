@@ -33,6 +33,8 @@ import {
   type AgentRouterSupervisorDoctorV2,
   type AgentRouterSupervisorStatusV2,
   discoverAgentRouterServiceV2,
+  handleSessionBeforeCompact,
+  handleSessionBeforeTree,
   registerAgentRouterService,
   registerAgentRouterServiceV2,
   requireConfiguredAgentRouterServiceV2,
@@ -512,6 +514,13 @@ export default function agentRouterExtension(pi: ExtensionAPI): void {
 
   registerAgentRouterRenderers(pi);
   const unsubscribers = subscribeAgentRouterEvents(pi, routeTasks, () => currentContext);
+
+  pi.on("session_before_compact", (event, ctx) =>
+    handleSessionBeforeCompact(serviceHostV2.service, event, ctx),
+  );
+  pi.on("session_before_tree", (event, ctx) =>
+    handleSessionBeforeTree(serviceHostV2.service, event, ctx),
+  );
 
   pi.on("session_start", async (_event, ctx) => {
     currentContext = ctx;

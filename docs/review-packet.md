@@ -2,6 +2,8 @@
 
 # Dynamic Agent Router V1 — Developer Review Packet
 
+> This packet records the earlier V1 review and is not acceptance evidence for the local T107-T110 Supervisor continuation. T110 evidence is in `openspec/changes/add-supervised-session-summary-hooks/`; T113 still owns controlled activation and T115 will prepare the consolidated Supervisor review packet.
+
 ## Decision requested
 
 After reading and rerunning the evidence below, choose one:
@@ -79,5 +81,5 @@ Strict OpenSpec validation must pass in both repositories. LSP and Pi Lens must 
 - No independent quality evaluator, learned policy, or self-iteration actuator exists.
 - Active Doctor can incur model cost and remains opt-in.
 - Router semantic ranking can be imperfect; static configured fallback remains deterministic.
-- Auto-title and handoff are not routed by this change.
-- Real explicit activation and fresh-process static verification are complete; paid routed-answer and active-Doctor checks remain optional explicit human acceptance steps.
+- The later local T109 Change routes auto-title and handoff through Service V2, but this historical V1 packet does not accept or activate that work.
+- Earlier V1 activation evidence remains historical; Supervisor V2 activation, paid verification, and human acceptance remain separate pending decisions.

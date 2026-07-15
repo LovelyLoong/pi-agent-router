@@ -14,7 +14,7 @@ Configuration loading is fail-closed. Missing files, invalid JSON, unknown schem
 
 ## Starter configuration
 
-Run `/agent-router setup` from a Pi process that loads this package. It refuses to overwrite an existing file. The generated V1 starter contains:
+Run `/agent-router setup` from a Pi process that loads this package. It refuses to overwrite an existing file. The generated V2 starter contains the V1 routing fields plus Supervisor lifecycle, IPC, cleanup, ownership, quota, and compliance policy. Its execution candidates include:
 
 - executor `pi` (`pi-sdk`);
 - fixed Router targets mini/low and luna/low;
@@ -87,6 +87,16 @@ Route events and `RouteAuditRecord` may contain:
 
 They must not contain raw source sessions, complete prompts, project instructions, tool closures/results, secrets, or unredacted private payloads. Event sinks apply key/value redaction and size limits, but callers remain responsible for constructing a minimized task.
 
+## Supervisor V2 compaction and tree hooks
+
+Router registers `session_before_compact` and `session_before_tree`. Requested summary work is a session-bound, finite-deadline, process-isolated, ephemeral Service V2 completion job. Raw preparation and branch entries remain in the selected private Worker capsule; public task/audit data contains aggregates only. Pi-compatible output is returned only after confirmed Worker exit and cleanup.
+
+Every Router failure returns explicit hook cancellation rather than throwing, because Pi catches handler exceptions and could otherwise continue to foreground summarization. Cancellation preserves the current session/tree position and emits a generic sanitized notice.
+
+`pi-context-resilience` needs no change because its `ctx.compact()` call traverses the hook. `pi-repo-workflow` also has a provider-neutral continuation-ledger compaction hook. T113 controlled activation must place `pi-agent-router` before `pi-repo-workflow`: a custom workflow result then overrides Router, while workflow native-fallback leaves the supervised Router result selected. Any additional competing summary hook blocks activation pending review.
+
+See [Supervised Compaction and Tree Summaries](session-summary-hooks.md) for output, privacy, host-precondition, ordering, and rollback details.
+
 ## Recovery playbook
 
 1. Run `/agent-router status`.
@@ -95,12 +105,12 @@ They must not contain raw source sessions, complete prompts, project instruction
 4. If health appears stale or corrupted, back up then delete `agent-router-health.json`; do not delete configuration to "fix" admission.
 5. Use active Doctor only when a live request is explicitly acceptable.
 6. Reproduce with the compact route audit expanded to inspect candidate order and failure classes.
-7. For `session_ask`, switch to the explicit legacy runner or pinned npm package only as the documented rollback; never fall back implicitly inside Router.
+7. For migrated `pi-sessions` or summary-hook work, restore the reviewed prior Git/package/settings backup and restart Pi; no admitted source retains an executable direct-dispatch fallback.
 
 ## Git installation, compatibility, and activation state
 
 Source is published at `https://github.com/LovelyLoong/pi-agent-router` and is distributed from Git rather than npm. Clone it beside `https://github.com/LovelyLoong/pi-sessions` so the fork's `file:../pi-agent-router` dependency resolves, then run `npm ci` and `npm run check` in both repositories.
 
-The verified baseline is Windows, Node.js 24, and Pi 0.80.6. Real explicit setup created `~/.pi/agent/agent-router.json` equal to the reviewed starter, and real package settings select one local Router plus the filtered local maintained fork. Fresh-process RPC observed exactly one configured V1 service and registered `session_ask`; static Doctor passed without active probes. Existing Pi processes require restart after changing package selection.
+The verified baseline is Windows, Node.js 24, and Pi 0.80.6. Earlier V1 activation evidence remains historical. T107-T110 Supervisor V2 source, compliance admission, consumer migration, and summary hooks are verified locally but are not yet the active-package claim. T113 must back up effective settings, verify package filters/order (including Router before workflow), create current attestations, perform cutover, and restart Pi.
 
-GitHub source publication does not publish npm packages or create Releases. Clean sibling-clone verification is the portability gate for new computers.
+No T110 push, merge, npm publication, GitHub Release, paid probe, active settings mutation, or human acceptance is claimed. Clean-clone/public portability remains a later authorized gate.

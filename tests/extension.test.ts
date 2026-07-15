@@ -275,6 +275,8 @@ describe("Pi extension lifecycle", () => {
     const ctx = context();
 
     expect(state.busListeners.has(AGENT_ROUTER_DISCOVERY_TOPIC_V2)).toBe(true);
+    expect(state.lifecycle.has("session_before_compact")).toBe(true);
+    expect(state.lifecycle.has("session_before_tree")).toBe(true);
     await state.lifecycle.get("session_start")?.({}, ctx);
     await command.handler("status", ctx);
 

@@ -6,16 +6,20 @@
 
 | Import | Main surface |
 | --- | --- |
-| `pi-agent-router` | All stable V1 exports |
-| `pi-agent-router/config` | schema, validation, canonical hash, loader, starter generation |
+| `pi-agent-router` | Stable V1 plus Supervisor V2 public exports |
+| `pi-agent-router/compliance` | active package inventory, source scan, attestation, admission, remediation |
+| `pi-agent-router/config` | schema, validation, canonical hash, loader, starter generation/migration |
 | `pi-agent-router/contracts` | task, route, executor, event, feedback, diagnostics contracts |
 | `pi-agent-router/routing` | hard filter, judge interfaces, route planning |
 | `pi-agent-router/execution` | registry, orchestrator, output contracts, Pi SDK executor/judge, deadlines |
 | `pi-agent-router/health` | health schema/store and Doctor |
 | `pi-agent-router/observability` | redaction, sinks, audit builders/rendering |
 | `pi-agent-router/runtime` | configured `AgentRouterRuntime` assembly |
+| `pi-agent-router/service` | V1/V2 discovery, Service V2 job/inspection APIs, summary-hook integration |
+| `pi-agent-router/supervisor` | job registry, ownership/dependency/queue/quota lifecycle contracts |
+| `pi-agent-router/worker` | isolated Worker protocol/client/cleanup contracts |
 
-All persisted or cross-package contracts carry an explicit V1 discriminator/version. Breaking contract changes require a new version rather than silent reinterpretation.
+Persisted or cross-package contracts carry explicit V1/V2 discriminators. Breaking contract changes require a new version rather than silent reinterpretation.
 
 ## Task contract
 
@@ -33,6 +37,25 @@ All persisted or cross-package contracts carry an explicit V1 discriminator/vers
 - quality/cost/latency preferences.
 
 Do not put the execution prompt, source documents/session entries, project instruction bodies, credentials, or tool closures in this object. The Router judge receives a minimized view derived from it.
+
+## Service V2 jobs and summary hooks
+
+`AgentRouterServiceV2` accepts an immutable `AgentJobDescriptorV2` plus a private execution payload and optional private capabilities. Non-service owners must provide an `AbortSignal`. Results are usable only when terminal status is `succeeded` and `cleanupComplete` is true.
+
+The Router extension uses the same service for Pi summary hooks:
+
+```ts
+pi.on("session_before_compact", (event, ctx) =>
+  handleSessionBeforeCompact(service, event, ctx),
+);
+pi.on("session_before_tree", (event, ctx) =>
+  handleSessionBeforeTree(service, event, ctx),
+);
+```
+
+`runSupervisedSessionCompaction()` and `runSupervisedSessionTreeSummary()` are focused integration seams. Their public descriptor contains only generic task metadata and aggregate sizes; raw Pi preparation/entries remain in private `session-compaction` or `session-tree-summary` Worker execution capsules. Hook handlers convert every failure into explicit cancellation to prevent Pi foreground fallback.
+
+When `pi-repo-workflow` is also active, package order must be Router first and workflow second. See [Supervised Compaction and Tree Summaries](session-summary-hooks.md).
 
 ## Runtime execution
 

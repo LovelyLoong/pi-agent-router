@@ -151,7 +151,7 @@ async function registerDeterministicProvider(ai, modelRegistry, authStorage, cap
         stream.push({ type: "done", reason: "toolUse", message: output });
       } else {
         const text =
-          capsule.execution.kind === "completion" ? "WORKER_COMPLETION_OK" : "WORKER_AGENT_OK";
+          capsule.execution.kind === "agent" ? "WORKER_AGENT_OK" : "WORKER_COMPLETION_OK";
         const output = assistantMessage(model, "stop", [{ type: "text", text }]);
         stream.push({ type: "start", partial: output });
         stream.push({ type: "text_start", contentIndex: 0, partial: output });
@@ -328,6 +328,68 @@ async function runCompletion(capsule) {
   return { result: responseText(response.content), usage: aggregateUsage([response]) };
 }
 
+function restoreFileOperations(fileOps) {
+  return {
+    read: new Set(fileOps.read),
+    written: new Set(fileOps.written),
+    edited: new Set(fileOps.edited),
+  };
+}
+
+async function runSessionCompaction(capsule) {
+  const { coding, model, auth } = await createModelRuntime(capsule);
+  const execution = capsule.execution;
+  completionController = new AbortController();
+  try {
+    const result = await coding.compact(
+      {
+        ...execution.preparation,
+        fileOps: restoreFileOperations(execution.preparation.fileOps),
+      },
+      model,
+      auth.apiKey,
+      auth.headers,
+      execution.customInstructions,
+      completionController.signal,
+      capsule.target.thinkingLevel,
+      undefined,
+      auth.env,
+    );
+    return { result };
+  } finally {
+    completionController = undefined;
+  }
+}
+
+async function runSessionTreeSummary(capsule) {
+  const { coding, model, auth } = await createModelRuntime(capsule);
+  const execution = capsule.execution;
+  completionController = new AbortController();
+  try {
+    const result = await coding.generateBranchSummary(execution.entries, {
+      model,
+      apiKey: auth.apiKey,
+      headers: auth.headers,
+      env: auth.env,
+      signal: completionController.signal,
+      customInstructions: execution.customInstructions,
+      replaceInstructions: execution.replaceInstructions,
+      reserveTokens: execution.reserveTokens,
+    });
+    if (result.aborted) throw new Error("Branch summarization was aborted.");
+    if (result.error) throw new Error(result.error);
+    return {
+      result: {
+        summary: result.summary ?? "No summary generated",
+        readFiles: result.readFiles ?? [],
+        modifiedFiles: result.modifiedFiles ?? [],
+      },
+    };
+  } finally {
+    completionController = undefined;
+  }
+}
+
 async function cancel(reason) {
   if (terminalSent) return;
   const fault = process.env.PI_AGENT_ROUTER_TEST_FAULT;
@@ -451,8 +513,12 @@ async function runFault(fault, capsule) {
 async function executeRun(capsule) {
   try {
     if (await runFault(process.env.PI_AGENT_ROUTER_TEST_FAULT, capsule)) return;
-    const output =
-      capsule.execution.kind === "agent" ? await runAgent(capsule) : await runCompletion(capsule);
+    let output;
+    if (capsule.execution.kind === "agent") output = await runAgent(capsule);
+    else if (capsule.execution.kind === "completion") output = await runCompletion(capsule);
+    else if (capsule.execution.kind === "session-compaction") {
+      output = await runSessionCompaction(capsule);
+    } else output = await runSessionTreeSummary(capsule);
     if (cancellationRequested || terminalSent) return;
     await sendTerminal("succeeded", output);
     scheduleExit(0);
@@ -465,14 +531,59 @@ async function executeRun(capsule) {
   }
 }
 
+function validStringList(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function validSummaryExecution(execution) {
+  if (execution?.kind === "session-tree-summary") {
+    return (
+      Array.isArray(execution.entries) &&
+      (execution.customInstructions === undefined ||
+        typeof execution.customInstructions === "string") &&
+      (execution.replaceInstructions === undefined ||
+        typeof execution.replaceInstructions === "boolean") &&
+      Number.isInteger(execution.reserveTokens) &&
+      execution.reserveTokens > 0
+    );
+  }
+  if (execution?.kind !== "session-compaction") return false;
+  const preparation = execution.preparation;
+  const fileOps = preparation?.fileOps;
+  const settings = preparation?.settings;
+  return (
+    typeof preparation?.firstKeptEntryId === "string" &&
+    preparation.firstKeptEntryId.length > 0 &&
+    Array.isArray(preparation.messagesToSummarize) &&
+    Array.isArray(preparation.turnPrefixMessages) &&
+    typeof preparation.isSplitTurn === "boolean" &&
+    Number.isInteger(preparation.tokensBefore) &&
+    preparation.tokensBefore >= 0 &&
+    (preparation.previousSummary === undefined ||
+      typeof preparation.previousSummary === "string") &&
+    validStringList(fileOps?.read) &&
+    validStringList(fileOps?.written) &&
+    validStringList(fileOps?.edited) &&
+    typeof settings?.enabled === "boolean" &&
+    Number.isInteger(settings.reserveTokens) &&
+    settings.reserveTokens > 0 &&
+    Number.isInteger(settings.keepRecentTokens) &&
+    settings.keepRecentTokens >= 0 &&
+    (execution.customInstructions === undefined || typeof execution.customInstructions === "string")
+  );
+}
+
+function validCapsuleExecution(execution) {
+  if (execution?.kind === "agent") return typeof execution.prompt === "string";
+  if (execution?.kind === "completion") {
+    return typeof execution.systemPrompt === "string" && Array.isArray(execution.messages);
+  }
+  return validSummaryExecution(execution);
+}
+
 function validCapsule(capsule) {
   const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-  const executionValid =
-    capsule?.execution?.kind === "agent"
-      ? typeof capsule.execution.prompt === "string"
-      : capsule?.execution?.kind === "completion" &&
-        typeof capsule.execution.systemPrompt === "string" &&
-        Array.isArray(capsule.execution.messages);
+  const executionValid = validCapsuleExecution(capsule?.execution);
   return Boolean(
     capsule &&
       typeof capsule.cwd === "string" &&
