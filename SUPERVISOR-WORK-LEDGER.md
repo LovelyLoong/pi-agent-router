@@ -13,7 +13,7 @@ The developer selected a sequential single-Agent continuation on 2026-07-13 afte
 - A trusted no-session Pi RPC startup verified zero workflow commands and zero extension errors after the project override; global Pi settings were not changed.
 - Existing OpenSpec, verification, and HANDOFF artifacts are retained as read-only historical evidence.
 - Local verified commits are allowed.
-- Merge, push, paid smoke tests, publication, remote mutation, force operations, broad deletion, and history rewriting are not authorized.
+- The developer's superseding 2026-07-15 authorization permits uninterrupted T111-T117 execution, necessary fork/push/remote operations, and simple paid Provider smoke tests below 10,000 total tokens. Remote/public work remains staged for T116, controlled activation remains T113, and destructive/history-rewriting operations remain excluded.
 
 ## Outcome
 
@@ -55,7 +55,7 @@ Complete the Router-owned global Agent Supervisor so every full Agent, auxiliary
 - [x] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
 - [x] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
 - [x] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
-- [ ] **T111 — Hermes migration:** establish provenance and move background review to Router jobs with controlled ownership transfer.
+- [x] **T111 — Hermes migration:** establish provenance and move background review to Router jobs with controlled ownership transfer.
 - [ ] **T112 — pi-web-access migration:** establish v0.13.0 provenance and move Pi-model summary drafts to Router while retaining documented provider-native exemptions.
 - [ ] **T113 — Controlled activation:** audit active packages, migrate/filter/attest findings, back up configuration, and prove violating packages cannot activate.
 - [ ] **T114 — Stress verification:** run deterministic concurrency, cancellation, timeout, create/tool races, reload/drain, dependency, force-kill, file-lock, and janitor tests; assert zero owned-process/session/timer/listener residue.
@@ -160,6 +160,18 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 - `npm audit --audit-level=high` reports 0 vulnerabilities; strict OpenSpec, `git diff --check`, changed-file UTF-8, TypeScript-AST dispatch/privacy/trigger scans, and process/temp residue gates pass. No `agent-worker.mjs` process or T110 temp root remained.
 - T110 did not mutate active settings, package order, Router configuration, attestations, installed npm files, remotes, or `main`. T113 owns effective package ordering and cutover. No paid probe or human acceptance is claimed.
 
+## T111 completion evidence — 2026-07-15
+
+- Continued official `pi-hermes-memory` upstream history from tag `v0.7.23` / `fe7e7e3e87736465f203b358764c5167d2ccee47`; documented the separate private npm baseline `0de5a9f4148ba24fc1687a206cb9e9d5b654ff62` and projection customization `8d49eac3e1c25556e0a8e5f4e6dfed01ba3dca7c` without grafting private history or data.
+- Local Hermes implementation commit `fc8b4a39325d1ab01a39a9691c9a505bff0d04ae` (`feat: migrate Hermes maintenance to Supervisor V2`) ports the bounded session-search projection and migrates background review, flush, correction-save, and automatic/manual consolidation to one shared Service V2 boundary.
+- Every managed workload uses finite process-isolated Router jobs, opaque session-hashed owners, private selected-attempt payloads, structured host-side application only after terminal cleanup-gated success, and owner/session cancellation with no late writes. Background review alone may request fixed-purpose finite service ownership after admission; unavailable or denied transfer cancels and drains fail closed.
+- Removed the executable child-`pi -p` module and all direct completion fallback. Package-wide Router compliance tests scan every Hermes source file and prove each model-backed maintenance handler reaches the shared V2 boundary.
+- The source-only Git fork is `private`, requires Node 24-25, pins Router source commit `1a490379cc4d859b93511bada4cf53ecec05586b`, removes npm publication, uses SHA-pinned read-only CI, and documents provenance, upstream sync, activation order, privacy/security, rollback, and the T113/T116 boundaries.
+- Exact Node `v24.14.1` `npm run verify` passed TypeScript, strict OpenSpec, the compliance and real Worker integration gates, and all 39 test files. The real Worker test covers ordinary session ownership plus successful finite transfer followed by former-owner abort and confirms process exit, cleanup, attempt-root removal, and redacted public audit.
+- Node-hosted Biome WASM verified 90 managed files; fatal UTF-8 decoding verified 133 tracked text files. Both all-dependency and production audits report zero vulnerabilities, `git diff --check` is clean, and no Worker process, attempt root, quarantine, private memory/database, credential, or host-specific path residue remains.
+- A post-commit clean sibling clone checked out exact Hermes commit `fc8b4a39325d1ab01a39a9691c9a505bff0d04ae` with Router `1a490379cc4d859b93511bada4cf53ecec05586b`; `npm ci`, full verify, audits, UTF-8, clean-status, and residue gates all passed.
+- Active settings remain on immutable V1 Router/Sessions worktrees and the known-working private Hermes package. No active cutover, public push, npm publication, paid Provider request, or human acceptance is claimed; those remain T113, T116, and unified T117 work respectively.
+
 ## Known observations
 
 - A pre-fix Vitest 5-second parent timeout created separately identified sandbox-owned diagnostic residue before the final T106 run. Windows denied this session permission to terminate it. It is not evidence from the successful run and must not be targeted without exact ownership proof.
@@ -169,4 +181,4 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 
 ## Next exact action
 
-T110 implementation and evidence are complete locally. Stop here. T111 remains pending and must not begin without a new explicit developer decision.
+T111 is complete locally and remains inactive pending the controlled T113 cutover. Begin T112 in one isolated `pi-web-access` development lane: establish exact v0.13.0 provenance, inventory provider-native exemptions versus Pi-model summaries, create a strict durable Change, and migrate only Pi-model summary drafts to Service V2 before any activation or public work.
