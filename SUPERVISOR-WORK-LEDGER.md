@@ -54,7 +54,7 @@ Complete the Router-owned global Agent Supervisor so every full Agent, auxiliary
 - [x] **T107 — Service ownership and operations:** service V2 owns one Supervisor; binds caller/session/connection cancellation; implements stop-admission, bounded drain, reload, and shutdown; emits redacted lifecycle/audit; and exposes jobs/job/tree/audit/janitor/Doctor commands, typed inspection, and lightweight active/queued/degraded status.
 - [x] **T108 — Compliance admission:** package/filter resolution, version/hash attestations, source rules, exemptions, activation gate, drift/degraded behavior, and remediation.
 - [x] **T109 — pi-sessions migration:** move session ask, handoff, and auto-title to service V2 while preserving public contracts and private tools.
-- [ ] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
+- [x] **T110 — Compaction/tree integration:** route Router-owned `session_before_compact` and `session_before_tree` work through supervised jobs.
 - [ ] **T111 — Hermes migration:** establish provenance and move background review to Router jobs with controlled ownership transfer.
 - [ ] **T112 — pi-web-access migration:** establish v0.13.0 provenance and move Pi-model summary drafts to Router while retaining documented provider-native exemptions.
 - [ ] **T113 — Controlled activation:** audit active packages, migrate/filter/attest findings, back up configuration, and prove violating packages cannot activate.
@@ -145,12 +145,28 @@ The following handoff items were open at commit `4eb48b2`; they are superseded b
 - `npm audit --audit-level=high` reports 0 vulnerabilities; strict OpenSpec and `git diff --check` pass; no `agent-worker.mjs` process or Router attempt/quarantine root remained.
 - T109 did not mutate active settings, Router configuration, attestations, installed npm files, remotes, or `main`. Real package audit/backup/attestation/cutover remains T113. No paid probe or human acceptance is claimed.
 
+## T110 completion evidence — 2026-07-15
+
+- Created, selected, strict-validated, and sequentially checkpointed the focused `add-supervised-session-summary-hooks` Change under a Standard permit while preserving the historical global Supervisor Change read-only.
+- Local commit `9b09956d95724491434aadad82ecc9593511776d` (`feat: add supervised session summary hooks`) adds the verified implementation, deterministic tests, focused API/operations/privacy/rollback documentation, and durable T110 evidence.
+- Added private `session-compaction` and `session-tree-summary` Worker capsules while retaining public `jobClass: "completion"`. JSON-safe file-operation arrays are reconstructed as Sets only in the selected child Worker.
+- The selected Worker resolves Router-owned model/auth and reuses Pi's exported `compact()` / `generateBranchSummary()` algorithms, preserving prior-summary updates, custom instructions, real split-turn two-call merging, first-kept/tokens/file details, selected-model branch budgeting, preamble, and no-content behavior.
+- Router now registers exactly one `session_before_compact` and one `session_before_tree` handler. Compaction covers manual/threshold/overflow; tree submits no work when summary is not requested or entries are empty and never overrides Pi target/label/navigation state.
+- Summary descriptors use opaque random IDs, hashed session owners, aggregate-only tokens/bytes/items, bound owner signals, finite deadlines, process isolation, ephemeral retention, and no dependencies/capabilities. Private messages/entries/IDs/instructions/paths remain in selected-attempt payloads and are absent from descriptor/audit evidence.
+- Every service/status/cleanup/output/abort failure returns explicit hook cancellation plus a generic sanitized notice rather than throwing into Pi's swallowed-handler foreground fallback. A real hanging completion-class Worker cancellation proved no late output, confirmed process exit/cleanup, and deleted attempt roots.
+- `pi-context-resilience` centrally calls `ctx.compact()` and registers no competing summary hook. `pi-repo-workflow` has a provider-neutral ledger hook, so T113 activation must order Router before workflow: custom workflow output may override Router, while workflow native fallback retains the supervised result. No workflow source was modified.
+- Focused summary/extension/Worker/compliance gate passed 5 files / 55 tests. Exact Node `v24.14.1` `npm run check` completed TypeScript and 23 files / 163 tests.
+- Native Biome/Lens reported the known protected-source UTF-8 internal error. Node-fed Biome independently verified all 94 managed files as valid UTF-8 with clean byte-identical output. Primary LSP reported no diagnostics but timed out confirming all nine protected changed files; clean full TypeScript is the blocking type evidence.
+- `npm audit --audit-level=high` reports 0 vulnerabilities; strict OpenSpec, `git diff --check`, changed-file UTF-8, TypeScript-AST dispatch/privacy/trigger scans, and process/temp residue gates pass. No `agent-worker.mjs` process or T110 temp root remained.
+- T110 did not mutate active settings, package order, Router configuration, attestations, installed npm files, remotes, or `main`. T113 owns effective package ordering and cutover. No paid probe or human acceptance is claimed.
+
 ## Known observations
 
 - A pre-fix Vitest 5-second parent timeout created separately identified sandbox-owned diagnostic residue before the final T106 run. Windows denied this session permission to terminate it. It is not evidence from the successful run and must not be targeted without exact ownership proof.
 - T106 Worker-layer behavior remains verified. T107 is now complete after the new-machine full gate, residue check, typed command coverage, and bounded complexity refactor.
 - The Router and repository-workflow packages remain separate; this continuation does not modify `pi-repo-workflow`.
+- T113 must place Router before `pi-repo-workflow` and reject any additional unreviewed summary hook so workflow custom-ledger override and supervised native fallback compose deterministically.
 
 ## Next exact action
 
-T109 implementation and evidence are complete locally. Stop here. T110 remains pending and must not begin without a new explicit developer decision.
+T110 implementation and evidence are complete locally. Stop here. T111 remains pending and must not begin without a new explicit developer decision.
