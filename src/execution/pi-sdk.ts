@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
@@ -41,6 +42,53 @@ export interface PiSdkSessionLike {
 }
 
 export type PiSdkRegisteredModel = NonNullable<ReturnType<ModelRegistry["find"]>>;
+
+interface CompatibleModelRuntime {
+  registerNativeProvider(provider: unknown): void;
+}
+
+interface CompatibleModelRuntimeFactory {
+  create(options: {
+    authPath: string;
+    modelsPath: string;
+    allowModelNetwork: boolean;
+  }): Promise<CompatibleModelRuntime>;
+}
+
+export type NestedAgentRuntimeOptions =
+  | { modelRegistry: ModelRegistry }
+  | { modelRuntime: unknown };
+
+/**
+ * Bridge nested Agent sessions across Pi's 0.80 ModelRegistry SDK and the
+ * 0.84+ ModelRuntime SDK without losing extension-registered providers.
+ */
+export async function resolveNestedAgentRuntimeOptions(params: {
+  agentDir: string;
+  model: { provider: string };
+  modelRegistry: ModelRegistry;
+}): Promise<NestedAgentRuntimeOptions> {
+  const codingAgent = (await import("@earendil-works/pi-coding-agent")) as unknown as {
+    ModelRuntime?: CompatibleModelRuntimeFactory;
+  };
+  if (!codingAgent.ModelRuntime) {
+    return { modelRegistry: params.modelRegistry };
+  }
+
+  const modelRuntime = await codingAgent.ModelRuntime.create({
+    authPath: join(params.agentDir, "auth.json"),
+    modelsPath: join(params.agentDir, "models.json"),
+    allowModelNetwork: false,
+  });
+  const registryWithProvider = params.modelRegistry as unknown as {
+    getProvider?: (providerId: string) => unknown;
+  };
+  const provider = registryWithProvider.getProvider?.(params.model.provider);
+  if (provider) {
+    modelRuntime.registerNativeProvider(provider);
+  }
+  return { modelRuntime };
+}
 
 export interface PiSdkSessionFactoryRequest<TResult = unknown> {
   target: ExecutionTarget;
@@ -161,11 +209,16 @@ async function defaultSessionFactory(
       : {}),
   });
   await loader.reload();
-  const { session } = await createAgentSession({
-    cwd: request.payload.cwd,
+  const runtimeOptions = await resolveNestedAgentRuntimeOptions({
     agentDir: request.agentDir,
     model: request.model,
     modelRegistry: request.modelRegistry,
+  });
+  const sessionOptions = {
+    cwd: request.payload.cwd,
+    agentDir: request.agentDir,
+    model: request.model,
+    ...runtimeOptions,
     thinkingLevel: request.target.thinkingLevel,
     tools: request.payload.tools,
     ...(request.payload.customTools ? { customTools: request.payload.customTools } : {}),
@@ -173,7 +226,10 @@ async function defaultSessionFactory(
     sessionManager: request.payload.persistSessionDirectory
       ? SessionManager.create(request.payload.cwd, request.payload.persistSessionDirectory)
       : SessionManager.inMemory(request.payload.cwd),
-  });
+  };
+  const { session } = await createAgentSession(
+    sessionOptions as Parameters<typeof createAgentSession>[0],
+  );
   return session;
 }
 
